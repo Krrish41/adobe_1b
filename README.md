@@ -1,5 +1,9 @@
 # Challenge 1b: Multi-Collection PDF Analysis
 
+🌐 **Live Demo**: [adobe_1b](https://krrish41.github.io/adobe_1b/)
+
+🌐 **Live Demo**: [adobe_1b](https://krrish41.github.io/adobe_1b/)
+
 This project implements an advanced, persona-driven solution for extracting, ranking, and structuring relevant content from *multiple collections of PDF documents*, as required by [Challenge 1b: Multi-Collection PDF Analysis](https://github.com/jhaaj08/Adobe-India-Hackathon25/tree/main/Challenge_1b). The solution is fully generic — supporting any set of personas, jobs-to-be-done, and document collections.
 
 ---
