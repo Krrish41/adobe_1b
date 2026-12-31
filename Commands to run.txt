@@ -1,7 +1,0 @@
-code 1: run this first
-
-docker build --platform linux/amd64 -t intelligent-extractor:latest .
-
-code 2: run this later
-
-docker run --rm -v C:\Users\Krrish\Desktop\Krrish\Adobe1b\input:/app/input -v C:\Users\Krrish\Desktop\Krrish\Adobe1b\output:/app/output intelligent-extractor:latest

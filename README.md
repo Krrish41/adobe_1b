@@ -1,144 +1,82 @@
-# Challenge 1b: Multi-Collection PDF Analysis
+# Section ranking
 
-This project implements an advanced, persona-driven solution for extracting, ranking, and structuring relevant content from multiple collections of PDF documents, as required by [Challenge 1b: Multi-Collection PDF Analysis](https://github.com/jhaaj08/Adobe-India-Hackathon25/tree/main/Challenge_1b). The solution is fully generic — supporting any set of personas, jobs-to-be-done, and document collections.
+Finds the sections in a set of PDFs that help a person with a task. It runs without a network, on the processor alone.
 
----
+**[Ask a question in the browser](https://krrish41.github.io/adobe_1b/)**. The page runs the language model on your computer and uploads nothing.
 
-## Approach
+![Left the question of a developer and six NIST guides, right the best sections with page and passage](docs/page.png)
 
-- **Multi-Collection & Configurable**: Each collection (e.g., "Travel Guides", "Learning Resources", "Recipes", etc.) has its own set of PDFs and input config. The system processes any number of collections, extracting content relevant to the specific persona and use case described in the collection's input.
-- **PDF Content and Structure Extraction**: Uses `pdfplumber` to accurately extract text, paragraph grouping, layout (headings, font sizes, etc.) on a per-page basis to break down documents into logical sections and subsections.
-- **Semantic Relevance Ranking**: Employs [sentence-transformers](https://www.sbert.net/) (`all-MiniLM-L6-v2`) to generate embeddings for both persona/task statements and extracted PDF content, ranking each section/subsection by semantic similarity. The most relevant sections are surfaced for the persona's job-to-be-done.
-- **Standardized Output**: For each collection, generates an output JSON file (`challenge1b_output.json`) following the official schema, including section metadata, importance ranks, refined text, and all scenario details.
-- **Reproducibility & Automation**: Supports both Dockerized and local Python execution; all run commands and folder setups are fully documented in `Commands to run.txt`.
+It is for everyone who has a pile of long PDFs and one question. It began as an entry for round 1B of the Adobe India Hackathon 2025 and was written anew in December 2026.
 
----
+## Use it
 
-## Models and Libraries Used
-
-- **Python 3.9+**
-- [`pdfplumber`](https://pypi.org/project/pdfplumber/) — Robust PDF parsing and text extraction
-- [`sentence-transformers`](https://www.sbert.net/), via HuggingFace — For semantic similarity, using the `all-MiniLM-L6-v2` model
-- **Standard Python libraries:** `os`, `json`, `pathlib`, `re`, etc.
-
----
-
-## Project Structure
-
-```
-input/
-persona_job.json          # Example input configuration (for single-collection mode)
-*.pdf                     # PDFs for processing
-model/
-  huggingface/
-    hub/
-      models--sentence-transformers--all-MiniLM-L6-v2/
-output/
-  output.json             # Example output for single-collection mode
-Commands to run.txt       # Step-wise instructions to build/run
-Dockerfile                # For Docker builds/runs
-main.py                   # Program entry point
-pdf_parser.py             # PDF text/structure logic
-relevance_model.py        # Embedding & ranking logic
-requirements.txt          # All dependencies
-utils.py                  # Helper/util functions
-README.md                 # (You are reading this)
-```
-
-> For multi-collection runs, replicate the above folder structure per-collection (see Challenge 1b spec).
-
----
-
-## How to Build and Run
-
-Run instructions are also provided in **Commands to run.txt**.
-
-### With Docker (Recommended)
-
-1. **Prepare your input:** Place collections and config files as per the structure above.
-
-2. **Build the Docker image:**
-```bash
-docker build --platform linux/amd64 -t challenge1b-multi-pdf:latest .
-```
-
-3. **Run the container (adjust paths as needed):**
-```bash
-docker run --rm \
-  -v /absolute/path/to/input:/app/input \
-  -v /absolute/path/to/output:/app/output \
-  --network none challenge1b-multi-pdf:latest
-```
-
-Replace `/absolute/path/to/input` and `/absolute/path/to/output` with the relevant folder paths.
-
-See Commands to run.txt for further variations, including per-collection runs.
-
-### Running Locally (Python)
-
-**Install dependencies:**
-```bash
-pip install -r requirements.txt
-```
-
-**Run the main script (per collection or generically):**
-```bash
-python main.py --input_dir input --input_json input/persona_job.json --output_json output/output.json
-```
-
-**Or for a named collection:**
-```bash
-python main.py --input_dir "Collection 1/PDFs" --input_json "Collection 1/challenge1b_input.json" --output_json "Collection 1/challenge1b_output.json"
-```
-
----
-
-## Input & Output Format
-
-### Input (persona_job.json or challenge1b_input.json)
+Put the PDFs and a file `challenge1b_input.json` into `input/`:
 
 ```json
 {
-  "challenge_info": { "challenge_id": "round_1b_XXX", "test_case_name": "..." },
-  "documents": [{ "filename": "doc.pdf", "title": "Title" }],
-  "persona": { "role": "User Persona" },
-  "job_to_be_done": { "task": "Use case description" }
+  "persona": { "role": "Developer" },
+  "job_to_be_done": { "task": "Keep passwords and keys out of container images" }
 }
 ```
 
-### Output (output.json or challenge1b_output.json)
-
-```json
-{
-  "metadata": {
-    "input_documents": ["list of pdf names"],
-    "persona": "User Persona",
-    "job_to_be_done": "Task description"
-  },
-  "extracted_sections": [
-    {
-      "document": "source.pdf",
-      "section_title": "Title",
-      "importance_rank": 1,
-      "page_number": 1
-    }
-  ],
-  "subsection_analysis": [
-    {
-      "document": "source.pdf",
-      "refined_text": "Content",
-      "page_number": 1
-    }
-  ]
-}
+```bash
+docker build -t section-ranking .
+docker run --rm --network none -v "$PWD/input:/app/input:ro" -v "$PWD/output:/app/output" section-ranking
 ```
 
----
+`output/challenge1b_output.json` then holds the five best sections with document, title and page, and the best passage of each. `--top 10` gives more. A folder of such folders works too.
 
-## Key Features
+Without Docker, with Python 3.13 or newer:
 
-- **Truly multi-collection**: Add any number of collections or new task/persona documents without code changes
-- **Persona-aware**: Extraction and ranking are guided by persona/job context, not just keywords
-- **Semantic importance ranking**: Uses modern NLP models for robust content selection
-- **Standards-compliant output**: JSON output readily usable for challenge evaluation or further downstream use
-- **Easy, reproducible execution**: Docker and CLI run scenarios included, with all paths/configs specified in Commands to run.txt
+```bash
+python scripts/get_model.py
+pip install .
+section-ranking input output
+```
+
+## How it ranks
+
+1. [PDF outline](https://github.com/Krrish41/PDF_Processing_Solution) cuts each PDF at its headings.
+2. Sections are cut between sentences into passages of up to 120 words. Each passage is read together with the title of its section.
+3. The language model all-MiniLM-L6-v2, in its 8-bit version of 23 MB, turns passages and question into vectors. The angle between them says how alike the meaning is.
+4. A section ranks as high as its best passage.
+
+The model is downloaded once, in a fixed version with a checksum, and is part of the image.
+
+## How well it works
+
+36 questions about six public NIST documents with 336 sections. They were written from the tables of contents before the first ranking, by the author of this repository. Measured on 2026-12-31:
+
+| Method | Right section first | In the top 3 | In the top 5 |
+| :--- | ---: | ---: | ---: |
+| Passages with title, this package | 20 | 26 | 27 |
+| Whole sections | 18 | 24 | 26 |
+| Search for the same words (BM25) | 12 | 20 | 23 |
+
+On the three example collections of the hackathon it does badly: of the five expected sections of each, 1, 1 and 0 are in its top five. `python scripts/evaluate.py --verbose` prints the rank for each question.
+
+## Speed and memory
+
+One document of 59 pages takes 5.4 seconds, six documents with 346 pages take 32 seconds, with at most 199 MB of memory. Each is the median of five runs with the start of the container and the loading of the model. The container had 200 MB, four processors and no network. The computer was a laptop with an Intel i7-12700H on 2026-12-31, and other programs were running on it, so single runs took from 4.8 to 11.2 and from 24 to 41 seconds. `python scripts/benchmark.py` repeats it.
+
+## Tests
+
+```bash
+python scripts/get_model.py
+pip install ".[dev,page]"
+playwright install chromium
+python scripts/build_site.py
+IMAGE=section-ranking pytest
+```
+
+One test starts the container without a network and with 200 MB of memory.
+
+## What it can't do
+
+- It compares meaning and doesn't understand exclusions. Asked for a vegetarian menu, it suggested meatloaf.
+- The model was trained on English texts.
+- Scans have no text to rank.
+
+## License
+
+[MIT](LICENSE). The model is under Apache-2.0. The web page also contains ONNX Runtime Web (MIT), Tokenizers.js (Apache-2.0), Pyodide (MPL-2.0), pypdfium2 with PDFium (BSD-3-Clause, Apache-2.0) and the font Source Sans 3 (OFL-1.1).

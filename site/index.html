@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Section ranking: the parts of your PDFs that help with a task</title>
+  <meta name="description" content="Say who you are and what you want to do, and get the sections of a set of PDFs that help most. Everything runs in the browser.">
+  <meta property="og:title" content="Section ranking">
+  <meta property="og:description" content="The sections of a set of PDFs that help with a task, found in the browser.">
+  <meta property="og:url" content="https://krrish41.github.io/adobe_1b/">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/source-sans-3.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <a class="name" href="./">Section ranking</a>
+    <nav><a href="https://krrish41.github.io/PDF_Processing_Solution/">PDF outline</a></nav>
+  </header>
+
+  <main>
+    <div class="views">
+      <section class="intro">
+        <h1>The parts of your PDFs that help with a task</h1>
+        <p>Say who you are and what you want to do. The page compares the meaning of your words with every section of the PDFs. All of it happens in this browser, nothing is uploaded.</p>
+
+        <form id="question">
+          <label for="persona">Who you are</label>
+          <input id="persona" type="text" autocomplete="off" maxlength="200" required>
+          <label for="task">What you want to do</label>
+          <textarea id="task" rows="2" maxlength="600" required></textarea>
+
+          <h2 id="documents-title">Documents</h2>
+          <ul id="documents" class="documents" aria-labelledby="documents-title"></ul>
+          <p id="problem" class="problem" role="alert" hidden></p>
+          <div id="drop" class="drop">
+            <input id="files" type="file" accept="application/pdf,.pdf" multiple class="unseen">
+            <label for="files" class="plain">Use my PDFs</label>
+            <span>or drop them here</span>
+          </div>
+          <button id="guides" type="button" class="plain" hidden>Back to the NIST guides</button>
+          <button id="rank" class="main">Rank the sections</button>
+        </form>
+
+        <h2>Examples</h2>
+        <ul id="examples" class="examples"></ul>
+      </section>
+
+      <section id="answer" class="desk answer" aria-label="Best sections">
+        <div id="working" class="working" hidden>
+          <p id="working-text" role="status"></p>
+          <progress id="working-bar" aria-labelledby="working-text"></progress>
+          <button id="cancel" type="button" class="plain">Cancel</button>
+        </div>
+        <div id="result" hidden>
+          <div class="summary">
+            <div>
+              <h2 id="asked"></h2>
+              <p id="facts"></p>
+            </div>
+            <button id="copy" type="button" class="plain">Copy JSON</button>
+          </div>
+          <p id="note" class="note" hidden></p>
+          <ol id="sections" class="sections"></ol>
+        </div>
+      </section>
+    </div>
+
+    <section class="about">
+      <div>
+        <h2>How it ranks</h2>
+        <p>The <a href="https://krrish41.github.io/PDF_Processing_Solution/">outline engine</a> cuts each PDF at its headings. Sections are cut into passages of up to 120 words. The language model all-MiniLM-L6-v2 turns each passage and your question into 384 numbers, which are alike when the meaning is alike. A section ranks as high as its best passage.</p>
+      </div>
+      <div>
+        <h2>How often it is right</h2>
+        <p>For 36 questions about the six NIST guides, the right one of 336 sections came first 20 times and was among the first five 27 times. A search for the same words reached 12 and 23. The questions were written by the author of this page. <a href="https://github.com/Krrish41/adobe_1b#how-well-it-works">All numbers and the script</a></p>
+      </div>
+      <div>
+        <h2>What it can't do</h2>
+        <p>It doesn't understand exclusions: asked for a vegetarian menu, it suggested meatloaf. The model was trained on English texts. Scans have no text to rank.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="bar"><span>Section ranking</span><a href="https://github.com/Krrish41/adobe_1b">Code on GitHub</a></footer>
+</body>
+</html>
