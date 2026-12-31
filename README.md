@@ -53,7 +53,15 @@ The model is downloaded once, in a fixed version with a checksum, and is part of
 | Whole sections | 18 | 24 | 26 |
 | Search for the same words (BM25) | 12 | 20 | 23 |
 
-Another computer can give other numbers. On one of GitHub's servers, which encoded the guides itself, 17 sections came first and not 20. The likely reason is rounding: the 8-bit model reacts to differences in the last digits, the full model of 90 MB hardly does. The full model is not better, it reaches 16, 25 and 27 on the laptop. Each test run on GitHub prints the numbers of its server.
+The first line is not the same on every processor. The last two rows are from [one test run on GitHub](https://github.com/Krrish41/adobe_1b/actions/runs/53049253158) on 2026-12-31 (UTC):
+
+| Processor | Python | Right section first | In the top 3 | In the top 5 |
+| :--- | :--- | ---: | ---: | ---: |
+| Intel i7-12700H, the laptop | 3.14 | 20 | 26 | 27 |
+| AMD EPYC 7763 | 3.13 | 20 | 26 | 27 |
+| AMD EPYC 9V45 | 3.14 | 17 | 26 | 27 |
+
+The likely reason is rounding: the 8-bit model reacts to differences in the last digits, the full model of 90 MB hardly does. Which step of the calculation differs is still open. The full model is not better, it reaches 16, 25 and 27 on the laptop. Each test run on GitHub prints the numbers of its servers.
 
 On the three example collections of the hackathon it does badly: of the five expected sections of each, 1, 1 and 0 are in its top five. `python scripts/evaluate.py --verbose` prints the rank for each question, and `--collections` with the folder of these examples adds them.
 
