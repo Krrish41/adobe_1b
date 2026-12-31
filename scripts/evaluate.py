@@ -17,7 +17,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from documents import QUESTIONS, download
+from documents import read_questions
 from pdf_outline import extract_outline
 from section_ranking import Encoder, best_first, passages_of, sections_of
 
@@ -81,11 +81,9 @@ def is_wanted(section, document, labels):
 
 
 def judge_questions(encoder, verbose):
-    content = json.loads(QUESTIONS.read_text(encoding="utf-8"))
-    sections = []
-    for name, (url, sha256) in content["documents"].items():
-        sections += sections_of(name, extract_outline(download(url, sha256)))
-    print(f"{len(content['questions'])} questions, {len(content['documents'])} documents, {len(sections)} sections")
+    content, files = read_questions()
+    sections = [section for name, path in files.items() for section in sections_of(name, extract_outline(path))]
+    print(f"{len(content['questions'])} questions, {len(files)} documents, {len(sections)} sections")
     print(f"{'':22}{'first':>8}{'top 3':>8}{'top 5':>8}{'mean 1/rank':>14}")
     for method in METHODS:
         ranker = method(sections, encoder)

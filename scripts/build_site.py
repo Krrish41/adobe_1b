@@ -18,7 +18,7 @@ import numpy as np
 import pdf_outline
 from pdf_outline import extract_outline
 
-import documents
+from documents import read_questions
 from evaluate import ByPassages, is_wanted
 from section_ranking import Encoder, ranking, sections_of
 from section_ranking.encoder import MODEL
@@ -94,14 +94,14 @@ def add_engines(folder):
 def add_guides(folder):
     """Write the guides as the page gets them, with one vector of 8-bit numbers per passage and example."""
     folder.mkdir()
-    content = json.loads(documents.QUESTIONS.read_text(encoding="utf-8"))
-    outlines = {key: extract_outline(documents.download(url, sha256)) for key, (url, sha256) in content["documents"].items()}
+    content, files = read_questions()
+    outlines = {key: extract_outline(path) for key, path in files.items()}
     guides = []
     for key, outline in outlines.items():
         name, title = GUIDES[key]
         document = for_page(key, outline)
         del document["forModel"]
-        guides.append({"name": name, "title": title, "url": content["documents"][key][0], **document})
+        guides.append({"name": name, "title": title, "url": content["documents"][key], **document})
 
     encoder = Encoder()
     ranker = ByPassages([section for key, outline in outlines.items() for section in sections_of(key, outline)], encoder)

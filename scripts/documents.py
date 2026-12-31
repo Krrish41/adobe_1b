@@ -1,19 +1,13 @@
-"""The public documents behind questions.json. Downloads them once into .cache/ and checks them."""
+"""The six guides of NIST that questions.json asks about. They lie in documents/ under their original names."""
 
-import hashlib
-import urllib.request
+import json
 from pathlib import Path
 
+ROOT = Path(__file__).parent.parent
 QUESTIONS = Path(__file__).with_name("questions.json")
-CACHE = Path(__file__).parent.parent / ".cache" / "documents"
 
 
-def download(url, sha256):
-    path = CACHE / f"{sha256[:16]}.pdf"
-    if not path.exists():
-        CACHE.mkdir(parents=True, exist_ok=True)
-        with urllib.request.urlopen(url, timeout=120) as response:
-            path.write_bytes(response.read())
-    if hashlib.sha256(path.read_bytes()).hexdigest() != sha256:
-        raise SystemExit(f"{url} has changed, its checksum doesn't match")
-    return path
+def read_questions():
+    """The content of questions.json, and the file of each document in it."""
+    content = json.loads(QUESTIONS.read_text(encoding="utf-8"))
+    return content, {key: ROOT / "documents" / url.rsplit("/", 1)[1] for key, url in content["documents"].items()}

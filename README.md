@@ -45,7 +45,7 @@ The model is downloaded once, in a fixed version with a checksum, and is part of
 
 ## How well it works
 
-36 questions about six public NIST documents with 336 sections. They were written from the tables of contents before the first ranking, by the author of this repository. Measured on 2026-12-31:
+36 questions about the six NIST guides in `documents/`, which have 336 sections. They were written from the tables of contents before the first ranking, by the author of this repository. Measured on 2026-12-31:
 
 | Method | Right section first | In the top 3 | In the top 5 |
 | :--- | ---: | ---: | ---: |
@@ -53,7 +53,7 @@ The model is downloaded once, in a fixed version with a checksum, and is part of
 | Whole sections | 18 | 24 | 26 |
 | Search for the same words (BM25) | 12 | 20 | 23 |
 
-On the three example collections of the hackathon it does badly: of the five expected sections of each, 1, 1 and 0 are in its top five. `python scripts/evaluate.py --verbose` prints the rank for each question.
+On the three example collections of the hackathon it does badly: of the five expected sections of each, 1, 1 and 0 are in its top five. `python scripts/evaluate.py --verbose` prints the rank for each question, and `--collections` with the folder of these examples adds them.
 
 ## Speed and memory
 
@@ -79,4 +79,4 @@ One test starts the container without a network and with 200 MB of memory.
 
 ## License
 
-[MIT](LICENSE). The model is under Apache-2.0. The web page also contains ONNX Runtime Web (MIT), Tokenizers.js (Apache-2.0), Pyodide (MPL-2.0), pypdfium2 with PDFium (BSD-3-Clause, Apache-2.0) and the font Source Sans 3 (OFL-1.1).
+[MIT](LICENSE). The guides in `documents/` are publications of NIST and not subject to copyright in the United States. The model is under Apache-2.0. The web page also contains ONNX Runtime Web (MIT), Tokenizers.js (Apache-2.0), Pyodide (MPL-2.0), pypdfium2 with PDFium (BSD-3-Clause, Apache-2.0) and the font Source Sans 3 (OFL-1.1).

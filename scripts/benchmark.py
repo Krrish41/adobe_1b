@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pypdfium2 as pdfium
 
-from documents import QUESTIONS, download
+from documents import read_questions
 
 RUN = r"""
 import re, sys
@@ -60,16 +60,15 @@ def main():
     parser.add_argument("--cpus", type=int, default=4)
     options = parser.parse_args()
 
-    documents = json.loads(QUESTIONS.read_text(encoding="utf-8"))["documents"]
+    _, files = read_questions()
     print(f"{date.today()}, {platform.processor()}, {options.cpus} CPUs, {options.memory}, {options.runs} runs each")
     print(f"{'collection':16}{'pages':>6}{'median s':>10}{'min-max s':>13}{'memory MB':>11}")
     for name, keys in COLLECTIONS.items():
         with tempfile.TemporaryDirectory() as folder:
             pages = 0
             for key in keys:
-                path = download(*documents[key])
-                shutil.copy(path, Path(folder) / f"{key}.pdf")
-                pages += len(pdfium.PdfDocument(path))
+                shutil.copy(files[key], Path(folder) / f"{key}.pdf")
+                pages += len(pdfium.PdfDocument(files[key]))
             (Path(folder) / "challenge1b_input.json").write_text(json.dumps(QUESTION), encoding="utf-8")
             runs = [run_once(options, folder) for _ in range(options.runs)]
         seconds = [run[0] for run in runs]
