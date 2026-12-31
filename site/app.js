@@ -77,23 +77,32 @@ function ask(worker, message, progress) {
   });
 }
 
-async function get(address) {
-  const response = await fetch(address);
+async function get(address, options) {
+  const response = await fetch(address, options);
   if (!response.ok) throw new Error(`${address}: ${response.status}`);
   return response;
 }
 
+/** Download managers take files away from a page. The answer then counts as good, but it is empty. */
+async function getWhole(address, size, progress) {
+  for (const cache of ["default", "no-store"]) {
+    const { body } = await get(address, { cache });
+    const parts = body?.getReader();
+    const bytes = new Uint8Array(size);
+    let arrived = 0;
+    for (let part = await parts?.read(); part && !part.done; part = await parts.read()) {
+      if (arrived + part.value.length <= size) bytes.set(part.value, arrived);
+      arrived += part.value.length;
+      progress?.(arrived, size);
+    }
+    if (arrived === size) return bytes;
+  }
+  throw new Error(`${address} is incomplete, a download manager may have taken it`);
+}
+
 async function fetchModel() {
   const tokenizerJson = await (await get("engine/tokenizer.json")).json();
-  const model = new Uint8Array(guides.modelSize);
-  const body = (await get(MODEL)).body.getReader();
-  let size = 0;
-  for (let part = await body.read(); !part.done; part = await body.read()) {
-    model.set(part.value, size);
-    size += part.value.length;
-    showModelProgress(size, model.length);
-  }
-  return { tokenizerJson, model };
+  return { tokenizerJson, model: await getWhole(MODEL, guides.modelSize, (...state) => showModelProgress(...state)) };
 }
 
 async function startEncoders(wanted, progress, signal) {
@@ -376,7 +385,7 @@ function showWhere() {
 }
 
 function chooseFiles(files) {
-  if (!files.length) return;
+  if (!files.length || !index) return;
   for (const document of own?.library?.documents ?? []) URL.revokeObjectURL(document.url);
   own = { files: [...files] };
   element("files").value = "";
@@ -456,14 +465,13 @@ function shownOnce() {
 }
 
 async function start() {
-  const [content, vectors] = await Promise.all([
+  const [content] = await Promise.all([
     get("guides/guides.json").then((response) => response.json()),
-    get("guides/vectors.bin").then((response) => response.arrayBuffer()),
     document.fonts.load('700 25px "Source Sans 3"'), // the sheets are written with it
   ]);
-  const all = new Int8Array(vectors);
-  const size = content.vectorSize;
-  const { documents } = content;
+  const { documents, vectorSize: size } = content;
+  const rows = documents.reduce((sum, { passages }) => sum + passages.length, content.examples.length);
+  const all = new Int8Array((await getWhole("guides/vectors.i8", rows * size)).buffer); // index.html has asked for it already
   guides = { ...makeLibrary(documents, all), modelSize: content.modelSize, readerSize: content.readerSize };
   examples = content.examples.map((one, number) => {
     const at = (guides.passages.length + number) * size;
@@ -488,6 +496,7 @@ async function start() {
 
 element("question").addEventListener("submit", (event) => {
   event.preventDefault();
+  if (!index) return; // the guides are not there yet
   if (!wide.matches) goToIndex();
   answerQuestion(element("persona").value.trim(), element("task").value.trim()).then(showWhere);
 });
@@ -501,6 +510,7 @@ element("question").addEventListener("input", () => { // whoever writes a questi
   loadingModel.catch(() => { loadingModel = null; });
 });
 element("next").addEventListener("click", () => {
+  if (!index) return;
   if (!wide.matches) goToIndex();
   showExample((example + 1) % examples.length);
 });

@@ -10,6 +10,7 @@ Most tests ask for reduced motion, so that nothing has to be waited for. The ris
 import functools
 import http.server
 import io
+import itertools
 import json
 import os
 import threading
@@ -62,6 +63,12 @@ def browser():
         browser.close()
 
 
+def take_away(times):
+    """Answers as a download manager does that takes a file away from the page."""
+    answers = itertools.count()
+    return lambda route: route.fulfill(status=204) if next(answers) < times else route.continue_()
+
+
 @pytest.fixture
 def open_page(browser, address):
     """Opens the page. The test fails if the browser reports an error or asks another server for something."""
@@ -71,7 +78,7 @@ def open_page(browser, address):
         if message.type in ("error", "warning") and not any(text in message.text for text in FROM_THE_BROWSER):
             problems.append(message.text)
 
-    def start(*, size=(1280, 800), motion=False, card=True, script=None):
+    def start(*, size=(1280, 800), motion=False, card=True, script=None, taken=0):
         context = browser.new_context(
             viewport={"width": size[0], "height": size[1]},
             reduced_motion="no-preference" if motion else "reduce",
@@ -87,6 +94,8 @@ def open_page(browser, address):
         page.on("request", lambda request: None if request.url.startswith((address, "blob:")) else problems.append(request.url))
         for code in ([PRETEND_A_CARD] if motion and card else []) + ([script] if script else []):
             page.add_init_script(code)
+        if taken:
+            page.route("**/guides/vectors.i8", take_away(taken))
         page.goto(address)
         return page
 
@@ -238,7 +247,7 @@ def test_own_pdfs_are_ranked_and_copied(page):
 
 def test_first_pdf_waits_for_the_reader_and_says_so(page):
     held = []
-    page.route("**/engine/python_stdlib.zip", held.append)
+    page.route("**/engine/python_stdlib.pack", held.append)
     choose(page, {"wells.pdf": make_pdf("Village Wells", WELLS)})
     page.fill("#task", "Repair a pump")
     page.click("#rank")
@@ -246,7 +255,7 @@ def test_first_pdf_waits_for_the_reader_and_says_so(page):
     page.wait_for_selector("#working-bar[value]")
     while not held:
         page.wait_for_timeout(50)
-    page.unroute("**/engine/python_stdlib.zip")  # lets it go on
+    page.unroute("**/engine/python_stdlib.pack")  # lets it go on
     page.wait_for_selector("text=Starting the PDF reader")
     wait_for_ranking(page, "Repair a pump")
 
@@ -301,6 +310,35 @@ def test_loading_the_model_can_be_cancelled(page):
     page.wait_for_selector(LANDED)
     assert titles(page) == before
     held[0].continue_()
+    rank(page, "Developer", "Remove old images")
+
+
+def test_no_file_has_an_ending_that_download_managers_take():
+    assert not [path.name for path in SITE.rglob("*") if path.suffix in (".bin", ".pdf", ".zip")]
+
+
+def test_vectors_are_asked_for_again_if_they_were_taken_away(open_page):
+    page = open_page(taken=1)
+    page.wait_for_selector(LANDED)
+    assert titles(page)[0] == examples()[0]["right"]["title"]
+
+
+def test_nothing_is_ranked_without_the_vectors(open_page):
+    page = open_page(taken=99)
+    page.wait_for_selector("text=The guides could not be loaded (guides/vectors.i8 is incomplete")
+    for button in ("#rank", "#next"):
+        page.click(button)
+    choose(page, {"wells.pdf": make_pdf("Village Wells", WELLS)})
+    assert titles(page) == []
+    assert page.locator("#result").is_hidden()
+
+
+def test_model_that_was_taken_away_leaves_the_last_ranking_and_says_why(page):
+    before = titles(page)
+    page.route("**/*.onnx", take_away(2))
+    page.click("#rank")
+    page.wait_for_selector("text=The sections could not be ranked. engine/model_quint8_avx2.onnx is incomplete")
+    assert titles(page) == before
     rank(page, "Developer", "Remove old images")
 
 

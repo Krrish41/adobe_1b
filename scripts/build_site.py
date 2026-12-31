@@ -3,6 +3,8 @@
 python scripts/get_model.py && python scripts/build_site.py
 
 The parts of the engines are downloaded once into .cache/ and checked.
+
+Download managers take files that end in .bin, .zip or .pdf away from the page, so no file that it loads ends like that.
 """
 
 import compileall
@@ -49,7 +51,7 @@ ENGINES = {
     "https://cdn.jsdelivr.net/npm/@huggingface/tokenizers@0.3.0/dist/tokenizers.min.mjs":
         "4878884d45fb48400e0cdb3c9ba1af906ea737260c7beda874aaae3b3490edd6",
 }
-READER_FILES = ["pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.zip", "pypdfium2-5.16.1-py3-none-pyemscripten_2026_0_wasm32.whl", "reader.zip"]
+READER_FILES = ["pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.pack", "pypdfium2-5.16.1-py3-none-pyemscripten_2026_0_wasm32.whl", "reader.pack"]
 GUIDES = {
     "csf": ("NIST CSWP 29", "Cybersecurity Framework 2.0"),
     "zero-trust": ("NIST SP 800-207", "Zero Trust Architecture"),
@@ -101,12 +103,12 @@ def add_engines(folder):
     folder.mkdir()
     with tarfile.open(download(*PYODIDE)) as package:
         for name in PYODIDE_FILES:
-            (folder / name).write_bytes(package.extractfile(f"package/{name}").read())
+            (folder / name.replace(".zip", ".pack")).write_bytes(package.extractfile(f"package/{name}").read())
     for url, sha256 in ENGINES.items():
         shutil.copy(download(url, sha256), folder)
     for path in MODEL.iterdir():
         shutil.copy(path, folder)
-    with zipfile.ZipFile(folder / "reader.zip", "w", zipfile.ZIP_DEFLATED) as packed:
+    with zipfile.ZipFile(folder / "reader.pack", "w", zipfile.ZIP_DEFLATED) as packed:
         packed.write(SITE / "browser.py", "browser.py")
         packed.writestr("section_ranking/__init__.py", "")  # the real one needs onnxruntime
         packed.write(ranking.__file__, "section_ranking/ranking.py")
@@ -114,7 +116,7 @@ def add_engines(folder):
             packed.write(path, f"pdf_outline/{path.name}")
     version = json.loads((folder / "pyodide-lock.json").read_text(encoding="utf-8"))["info"]["python"]
     if version.startswith("%d.%d." % sys.version_info[:2]):
-        for archive in [folder / "python_stdlib.zip", *folder.glob("*.whl"), folder / "reader.zip"]:
+        for archive in [*folder.glob("*.pack"), *folder.glob("*.whl")]:
             compile_python(archive)
     else:
         print(f"build_site.py: Pyodide has Python {version}. Built with another version, the page works but starts slower.")
@@ -143,7 +145,7 @@ def add_guides(folder):
 
     questions = encoder.encode([f"{example['persona']}. {example['task']}" for example in examples])
     vectors = np.concatenate([ranker.vectors, questions])
-    (folder / "vectors.bin").write_bytes((vectors * 127 / np.abs(vectors).max()).round().astype(np.int8).tobytes())
+    (folder / "vectors.i8").write_bytes((vectors * 127 / np.abs(vectors).max()).round().astype(np.int8).tobytes())
     about = {
         "vectorSize": vectors.shape[1],
         "modelSize": (MODEL / "model_quint8_avx2.onnx").stat().st_size,

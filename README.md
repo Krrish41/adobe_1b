@@ -4,7 +4,7 @@ Finds the sections in a set of PDFs that help a person with a task. It runs with
 
 **[Ask a question in the browser](https://krrish41.github.io/adobe_1b/)**. Each section is a sheet in a card index and rises as high as it is similar to your question. The language model runs on your computer, nothing is uploaded.
 
-![A card index with a sheet for each section of six NIST guides. The sheets that fit the question of a developer stand highest and fly into the list](docs/page.jpg)
+![A card index with a sheet for each section of six NIST guides. The sheets that fit the question of a developer stand highest, and the five best are the list on the right](docs/page.jpg)
 
 It is for everyone who has a pile of long PDFs and one question. It began as an entry for round 1B of the Adobe India Hackathon 2025 and was written anew in December 2026.
 
