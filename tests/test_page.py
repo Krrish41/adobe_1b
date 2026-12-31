@@ -3,10 +3,13 @@
 pip install playwright && playwright install chromium
 python scripts/get_model.py && python scripts/build_site.py && pytest tests/test_page.py
 BROWSER_CHANNEL=msedge takes an installed browser instead of the downloaded one.
+
+Most tests ask for reduced motion, so that nothing has to be waited for. The rising sheets have their own tests.
 """
 
 import functools
 import http.server
+import io
 import json
 import os
 import threading
@@ -14,11 +17,27 @@ from pathlib import Path
 
 import pytest
 from conftest import TRAVEL, WELLS, make_pdf
+from PIL import Image
 
 playwright_api = pytest.importorskip("playwright.sync_api")
 SITE = Path(__file__).parent.parent / "_site"
 pytestmark = pytest.mark.skipif(not SITE.exists(), reason="needs python scripts/build_site.py")
-WAIT = 60_000
+WAIT = 180_000  # Python and the model take a minute to start on a computer that is busy with other things
+LANDED = "#sections li:last-child:not(.waiting)"
+# Graphics without a graphics card, the same on every computer. They are slow, and the watchdog would end them.
+SOFTWARE_GRAPHICS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-gpu-watchdog"]
+# With them the page rests. The tests of the motion pretend that there is a card. They look at the list and not at the
+# picture, so nothing is drawn: the processor could not keep up. The other tests draw everything.
+PRETEND_A_CARD = """
+    const real = WebGL2RenderingContext.prototype.getParameter;
+    WebGL2RenderingContext.prototype.getParameter = function (key) { return key === 0x9246 ? "A graphics card" : real.call(this, key); };
+    for (const name of ["readPixels", "drawElements", "drawArrays", "drawElementsInstanced"]) WebGL2RenderingContext.prototype[name] = () => {};
+"""
+WITHOUT_WEBGL = """
+    const real = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return kind.startsWith("webgl") ? null : real.call(this, kind, ...rest); };
+"""
+FROM_THE_BROWSER = ("GPU stall due to ReadPixels", "glBlitFramebuffer: Blit feedback loop")  # about its own copies, the page draws straight to the canvas
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
@@ -38,56 +57,149 @@ def address():
 @pytest.fixture(scope="module")
 def browser():
     with playwright_api.sync_playwright() as playwright:
-        browser = playwright.chromium.launch(channel=os.environ.get("BROWSER_CHANNEL"))
+        browser = playwright.chromium.launch(channel=os.environ.get("BROWSER_CHANNEL"), args=SOFTWARE_GRAPHICS)
         yield browser
         browser.close()
 
 
 @pytest.fixture
-def page(browser, address):
-    """The page with its first example. Fails the test on errors in the browser and on requests to other servers."""
-    context = browser.new_context(viewport={"width": 1280, "height": 800}, permissions=["clipboard-read", "clipboard-write"])
-    page = context.new_page()
-    page.set_default_timeout(WAIT)
-    problems, page.asked_for = [], []
-    page.on("console", lambda message: problems.append(message.text) if message.type in ("error", "warning") else None)
-    page.on("pageerror", lambda error: problems.append(str(error)))
-    page.on("request", lambda request: page.asked_for.append(request.url))
-    page.goto(address)
-    page.wait_for_selector("#sections li")
-    yield page
-    context.close()
+def open_page(browser, address):
+    """Opens the page. The test fails if the browser reports an error or asks another server for something."""
+    contexts, problems = [], []
+
+    def note(message):
+        if message.type in ("error", "warning") and not any(text in message.text for text in FROM_THE_BROWSER):
+            problems.append(message.text)
+
+    def start(*, size=(1280, 800), motion=False, card=True, script=None):
+        context = browser.new_context(
+            viewport={"width": size[0], "height": size[1]},
+            reduced_motion="no-preference" if motion else "reduce",
+            permissions=["clipboard-read", "clipboard-write"],
+        )
+        contexts.append(context)
+        page = context.new_page()
+        page.set_default_timeout(WAIT)
+        page.asked_for = []
+        page.on("console", note)
+        page.on("pageerror", lambda error: problems.append(str(error)))
+        page.on("request", lambda request: page.asked_for.append(request.url))
+        page.on("request", lambda request: None if request.url.startswith((address, "blob:")) else problems.append(request.url))
+        for code in ([PRETEND_A_CARD] if motion and card else []) + ([script] if script else []):
+            page.add_init_script(code)
+        page.goto(address)
+        return page
+
+    yield start
+    for context in contexts:
+        context.close()
     assert problems == []
-    assert [url for url in page.asked_for if not url.startswith((address, "blob:"))] == []
+
+
+@pytest.fixture
+def page(open_page):
+    page = open_page()
+    page.wait_for_selector(LANDED)
+    return page
 
 
 def choose(page, files):
     page.set_input_files("#files", [{"name": name, "mimeType": "application/pdf", "buffer": content} for name, content in files.items()])
 
 
+def wait_for_ranking(page, task):
+    page.wait_for_selector(f'#result:not([hidden]) #asked:text-is("{task}")')
+    page.wait_for_selector(LANDED)
+
+
 def rank(page, persona, task):
     page.fill("#persona", persona)
     page.fill("#task", task)
     page.click("#rank")
-    page.wait_for_function("task => !document.getElementById('result').hidden && document.getElementById('asked').textContent === task", arg=task)
+    wait_for_ranking(page, task)
 
 
 def titles(page):
-    return page.locator("#sections h3").all_inner_texts()
+    return page.locator("#sections mark").all_inner_texts()
 
 
 def examples():
     return json.loads((SITE / "guides" / "guides.json").read_text(encoding="utf-8"))["examples"]
 
 
+def yellow_share(page):
+    """How much of the card index is marked."""
+    page.wait_for_timeout(300)
+    picture = Image.open(io.BytesIO(page.screenshot(clip=page.locator("#place").bounding_box()))).convert("RGB")
+    colors = picture.getcolors(maxcolors=picture.width * picture.height)
+    marked = sum(count for count, (red, green, blue) in colors if red > 150 and green > 0.7 * red and blue < 0.5 * red)
+    return marked / (picture.width * picture.height)
+
+
 def test_examples_show_the_ranking_of_the_command_line_without_the_model(page):
+    assert len(examples()) == 36
     for example in examples():
-        page.click(f'#examples button:has-text("{example["task"]}")')
+        page.click(f'#examples button[aria-label^="{example["task"]}"]')
         assert page.input_value("#persona") == example["persona"]
         title, place = example["right"]["title"], example["right"]["rank"]
         assert (titles(page)[0] == title) == (place == 1)
         assert page.locator("#note").is_visible() == (place > 1)
+        if place <= 5:
+            assert titles(page)[place - 1] == title
     assert not [url for url in page.asked_for if url.endswith((".onnx", ".wasm"))]
+
+
+def test_numbers_in_the_text_are_those_of_the_ranking(page):
+    places = [example["right"]["rank"] for example in examples()]
+    first, near = sum(place == 1 for place in places), sum(place <= 5 for place in places)
+    assert page.inner_text("#proof h2") == f"{first} of {len(places)} right at once"
+    assert f"{first} times first, {near} times among the first five" in page.inner_text("#proof")
+    assert page.locator("#examples .first").count() == first
+    assert page.locator("#examples .near").count() == near - first
+
+
+def test_best_sheets_fly_into_the_list_one_after_the_other(open_page):
+    page = open_page(motion=True)
+    page.wait_for_selector("#sections:has(.waiting):has(li:not(.waiting))")
+    page.wait_for_selector(LANDED)
+    assert page.locator("#sections .waiting").count() == 0
+    page.click("#next")
+    page.wait_for_selector("#sections .waiting", state="attached")
+    page.wait_for_selector(LANDED)
+
+
+def test_next_example_can_come_before_the_sheets_have_landed(open_page):
+    page = open_page(motion=True)
+    for _ in range(4):
+        page.click("#next")
+        page.wait_for_timeout(300)
+    wait_for_ranking(page, examples()[4]["task"])
+    assert page.locator("#sections .waiting").count() == 0
+
+
+def test_page_rests_if_the_processor_has_to_draw(open_page):
+    page = open_page(motion=True, card=False)
+    page.wait_for_selector("#sections li", state="attached")
+    assert page.locator("#sections .waiting").count() == 0
+    assert yellow_share(page) > 0.004
+
+
+def test_pointer_tells_which_section_a_sheet_is(page):
+    box, told = page.locator("#place").bounding_box(), set()
+    for right in range(2, 9):
+        for down in range(2, 9):
+            page.mouse.move(box["x"] + box["width"] * right / 10, box["y"] + box["height"] * down / 10)
+            told.add(page.inner_text("#pointed"))
+    assert sum("of 336, similarity 0." in text for text in told) >= 8
+
+
+def test_works_without_webgl(open_page):
+    page = open_page(script=WITHOUT_WEBGL)
+    page.wait_for_selector(LANDED)
+    assert yellow_share(page) > 0.004
+    choose(page, {"wells.pdf": make_pdf("Village Wells", WELLS)})
+    rank(page, "Mechanic", "Repair a pump")
+    assert yellow_share(page) > 0.004
 
 
 def test_question_typed_by_hand_gives_the_ranking_of_the_example(page):
@@ -96,7 +208,10 @@ def test_question_typed_by_hand_gives_the_ranking_of_the_example(page):
     persona, task = examples()[0]["persona"], examples()[0]["task"]
 
     page.evaluate("document.getElementById('asked').textContent = ''")
-    rank(page, persona, task)
+    page.fill("#persona", persona)
+    page.fill("#task", task)
+    page.keyboard.press("Enter")
+    wait_for_ranking(page, task)
 
     assert titles(page)[:3] == expected[:3]
     # The 8-bit model gives slightly other numbers in WebAssembly, which can change the last places.
@@ -105,6 +220,7 @@ def test_question_typed_by_hand_gives_the_ranking_of_the_example(page):
 
 def test_own_pdfs_are_ranked_and_copied(page):
     choose(page, {"wells.pdf": make_pdf("Village Wells", WELLS), "travel.pdf": make_pdf("The Coast by Train", TRAVEL)})
+    assert page.inner_text("#where") == "Will search 2 PDFs of yours: wells.pdf, travel.pdf"
     rank(page, "Health inspector", "Find out whether the drinking water makes people ill")
 
     page.click("#copy")
@@ -114,6 +230,38 @@ def test_own_pdfs_are_ranked_and_copied(page):
     first = {"document": "wells.pdf", "section_title": "Water Quality", "importance_rank": 1, "page_number": 1}
     assert copied["extracted_sections"][0] == first
     assert "bacteria and arsenic" in copied["subsection_analysis"][0]["refined_text"]
+
+    page.click("text=Back to the six guides")
+    wait_for_ranking(page, examples()[0]["task"])
+    assert "336 sections" in page.inner_text("#facts")
+
+
+def test_first_pdf_waits_for_the_reader_and_says_so(page):
+    held = []
+    page.route("**/engine/python_stdlib.zip", held.append)
+    choose(page, {"wells.pdf": make_pdf("Village Wells", WELLS)})
+    page.fill("#task", "Repair a pump")
+    page.click("#rank")
+    page.wait_for_selector("text=Loading the PDF reader, about 10 MB")
+    page.wait_for_selector("#working-bar[value]")
+    while not held:
+        page.wait_for_timeout(50)
+    page.unroute("**/engine/python_stdlib.zip")  # lets it go on
+    page.wait_for_selector("text=Starting the PDF reader")
+    wait_for_ranking(page, "Repair a pump")
+
+
+def test_pdfs_can_be_dropped_anywhere(page):
+    files = page.evaluate_handle("""bytes => {
+        const data = new DataTransfer();
+        data.items.add(new File([new Uint8Array(bytes)], "wells.pdf", { type: "application/pdf" }));
+        return data;
+    }""", list(make_pdf("Village Wells", WELLS)))
+    page.dispatch_event("footer", "dragenter", {"dataTransfer": files})
+    assert page.locator("body[data-over]").count() == 1
+    page.dispatch_event("footer", "drop", {"dataTransfer": files})
+    assert page.locator("body[data-over]").count() == 0
+    assert page.inner_text("#where") == "Will search 1 PDF of yours: wells.pdf"
 
 
 def test_pdfs_that_cannot_be_read_are_named(page):
@@ -136,7 +284,8 @@ def test_only_broken_files_leave_the_last_ranking_and_say_why(page):
     page.click("#rank")
     page.wait_for_selector("text=The sections could not be ranked. broken.pdf is not a PDF")
     assert titles(page) == before
-    page.click("text=Back to the NIST guides")
+    page.click("text=Back to the six guides")
+    assert page.locator("#problem").is_hidden()
     rank(page, "Developer", "Remove old images")
 
 
@@ -149,31 +298,67 @@ def test_loading_the_model_can_be_cancelled(page):
     while not held:
         page.wait_for_timeout(50)
     page.click("#cancel")
+    page.wait_for_selector(LANDED)
     assert titles(page) == before
     held[0].continue_()
     rank(page, "Developer", "Remove old images")
 
 
+def test_cards_open_one_at_a_time(page):
+    cards, passages = page.locator("#sections h3 button"), page.locator("#sections .passage")
+    assert [passages.nth(i).is_visible() for i in range(5)] == [True, False, False, False, False]
+    cards.nth(2).click()
+    assert [passages.nth(i).is_visible() for i in range(5)] == [False, False, True, False, False]
+    assert cards.nth(2).get_attribute("aria-expanded") == "true"
+    cards.nth(2).click()
+    assert passages.nth(2).is_hidden()
+
+
 def test_long_passage_opens(page):
     passage = page.locator(".passage").first
     short = passage.bounding_box()["height"]
-    page.locator(".more").first.click()
+    page.locator("text=Read all").first.click()
     assert passage.bounding_box()["height"] > short
-    page.locator("text=Show less").click()
+    page.locator(".whole:text-is('Less')").click()
     assert passage.bounding_box()["height"] == short
 
 
+@pytest.mark.parametrize("size", [(1024, 700), (1180, 760), (1280, 720), (1440, 900), (1920, 1080)])
+def test_parts_of_the_first_screen_do_not_touch(open_page, size):
+    page = open_page(size=size)
+    page.wait_for_selector(LANDED)
+    headline, question, place = (page.locator(name).bounding_box() for name in ("h1", ".lead", "#place"))
+    assert headline["y"] + headline["height"] < question["y"]
+    ends = page.eval_on_selector_all("h1 span", "spans => spans.map(span => { const text = document.createRange(); text.selectNodeContents(span); return text.getBoundingClientRect().right; })")
+    assert max(ends) < place["x"] + 1
+    assert page.locator("#next").bounding_box()["y"] < page.locator("#rank").bounding_box()["y"] + 10  # in one row
+    assert page.evaluate("document.documentElement.scrollWidth") == size[0]
+
+
+@pytest.mark.parametrize("size", [(360, 740), (1024, 700), (1280, 720)])
+def test_progress_is_seen_without_scrolling(open_page, size):
+    page = open_page(size=size)
+    page.wait_for_selector(LANDED)
+    page.route("**/*.onnx", lambda route: None)
+    page.fill("#task", "Repair a pump")
+    page.click("#rank")
+    page.wait_for_selector("text=Loading the language model")
+    end = page.locator("#cancel").bounding_box()
+    assert end["y"] + end["height"] < size[1]
+
+
 @pytest.mark.parametrize("state", ["example", "miss", "own files"])
-def test_phone_shows_everything_without_scrolling_sideways(page, state):
-    page.set_viewport_size({"width": 360, "height": 740})
+def test_phone_shows_everything_without_scrolling_sideways(open_page, state):
+    page = open_page(size=(360, 740))
+    page.wait_for_selector(LANDED)
     if state == "miss":
         page.locator("#examples button").last.click()
     if state == "own files":
         choose(page, {"a-very-long-name-without-any-space-of-a-report-about-village-wells-2026.pdf": make_pdf("Village Wells", WELLS)})
         rank(page, "Mechanic", "Repair a pump")
     assert page.evaluate("document.documentElement.scrollWidth") == 360
-    low = page.evaluate("""[...document.querySelectorAll('button, label.plain, .bar a, .documents a, .source a, input[type=text]')]
-        .filter(e => e.offsetHeight && e.offsetHeight < 44).map(e => e.textContent)""")
+    low = page.evaluate("""[...document.querySelectorAll('button, label.plain, .bar a, .documents a, .more a, .proof a, input[type=text]')]
+        .filter(e => e.offsetHeight && (e.offsetHeight < 44 || e.offsetWidth < 44)).map(e => e.textContent)""")
     assert low == []
     smallest = page.evaluate("Math.min(...[...document.querySelectorAll('body *')].map(e => parseFloat(getComputedStyle(e).fontSize)))")
     assert smallest >= 14

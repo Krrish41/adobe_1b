@@ -1,4 +1,8 @@
+import { CardIndex } from "./card-index.js";
+import { FlatIndex } from "./flat-index.js";
+
 const TOP = 5;
+const LONG_WAIT = 60_000;
 const MODEL = "engine/model_quint8_avx2.onnx";
 const LEFT_OUT = {
   unreadable: (name) => `${name} is not a PDF, or it is damaged.`,
@@ -13,7 +17,15 @@ const ordinal = (number) => {
   return number + ending[new Intl.PluralRules("en", { type: "ordinal" }).select(number)];
 };
 
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+const wide = matchMedia("(min-width: 1180px)");
+
+let index; // the card index on the first screen
+let filled = null; // the library whose sections stand in it
+let order = []; // all sections with their similarity, the best one first
 let guides; // the NIST guides that scripts/build_site.py has read and encoded
+let examples = []; // the questions of the test, already encoded
+let example = 0;
 let own = null; // the visitor's PDFs: files, and their library once they are read
 let running = null; // AbortController of the question that is being answered
 let shown = null; // the result as JSON
@@ -39,13 +51,18 @@ function makeLibrary(documents, vectors) {
 /** The same rule as best_first() in ranking.py: a section counts as much as its best passage. */
 function rank(question, { passages, vectors }) {
   const best = new Map();
-  passages.forEach((passage, index) => {
-    const start = index * question.length;
+  const length = Math.hypot(...question);
+  passages.forEach((passage, number) => {
+    const start = number * question.length;
     let score = 0;
-    for (let i = 0; i < question.length; i++) score += question[i] * vectors[start + i];
-    if (!(best.get(passage.section)?.score >= score)) best.set(passage.section, { passage, score });
+    let own = 0;
+    for (let i = 0; i < question.length; i++) {
+      score += question[i] * vectors[start + i];
+      own += vectors[start + i] ** 2;
+    }
+    if (!(best.get(passage.section)?.score >= score)) best.set(passage.section, { passage, score, similarity: score / length / Math.sqrt(own) });
   });
-  return [...best.values()].sort((a, b) => b.score - a.score).slice(0, TOP).map(({ passage }) => passage);
+  return [...best.values()].sort((a, b) => b.score - a.score);
 }
 
 function ask(worker, message, progress) {
@@ -89,6 +106,7 @@ async function startEncoders(wanted, progress, signal) {
   });
   signal.throwIfAborted();
   const added = Array.from({ length: Math.max(0, wanted - encoders.length) }, () => new Worker("encoder-worker.js", { type: "module" }));
+  if (added.length) progress("Starting the language model");
   encoders.push(...added);
   await Promise.all(added.map((worker) => ask(worker, { type: "start", ...files })));
 }
@@ -112,23 +130,41 @@ function cancel() {
   if (!running) return;
   running.abort();
   running = null;
-  for (const worker of [...encoders, reader]) worker?.terminate();
+  for (const worker of [...encoders, reader?.worker]) worker?.terminate();
   encoders = [];
   reader = null;
 }
 
+/** Loads the PDF reader. It starts as soon as somebody comes near the button, so that the first file waits less. */
+function startReader() {
+  if (reader) return;
+  const worker = new Worker("reader-worker.js", { type: "module" });
+  let state = ["Loading the PDF reader, about 10 MB"];
+  reader = { worker, tell: null };
+  const mine = reader;
+  const show = (size) => {
+    state = size === "start" ? ["Starting the PDF reader"] : ["Loading the PDF reader, about 10 MB", size, guides.readerSize];
+    mine.tell?.(...state);
+  };
+  mine.watch = (progress) => {
+    mine.tell = progress;
+    progress(...state);
+  };
+  mine.ready = ask(worker, { type: "start" }, show);
+  mine.ready.catch(() => { if (reader === mine) reader = null; });
+}
+
 async function readOwnFiles(files, progress) {
-  if (!reader) {
-    progress("Loading the PDF reader, about 9 MB");
-    reader = new Worker("reader-worker.js", { type: "module" });
-    await ask(reader, { type: "start" });
-  }
+  startReader();
+  const { ready, watch, worker } = reader;
+  watch(progress);
+  await ready;
   const documents = [];
   const leftOut = [];
   for (const file of files) {
     progress(`Reading ${file.name}`);
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const answer = await ask(reader, { type: "read", name: file.name, bytes }, (done, all) => progress(`Reading ${file.name}`, done, all));
+    const answer = await ask(worker, { type: "read", name: file.name, bytes }, (done, all) => progress(`Reading ${file.name}, page ${done} of ${all}`, done, all));
     const problem = answer.problem ?? (answer.passages.length ? null : "empty");
     if (problem) leftOut.push(LEFT_OUT[problem](file.name));
     else documents.push({ ...answer, name: file.name, url: URL.createObjectURL(file) });
@@ -158,6 +194,9 @@ async function answerQuestion(persona, task) {
     if (!signal.aborted) showWorking(...state);
   };
   showProblem("");
+  index.search();
+  element("slow").hidden = true;
+  setTimeout(() => { if (running && !signal.aborted) element("slow").hidden = false; }, LONG_WAIT);
   try {
     if (chosen) chosen.library ??= await readLibrary(chosen.files, progress, signal);
     await startEncoders(1, progress, signal);
@@ -170,7 +209,7 @@ async function answerQuestion(persona, task) {
     if (signal.aborted) return;
     cancel();
     showProblem(`The sections could not be ranked. ${problem.message}`);
-    showWorking(null);
+    backToLast();
   }
 }
 
@@ -184,8 +223,8 @@ function showWorking(text, done, all, unit) {
   element("working").hidden = !text;
   element("result").hidden = Boolean(text) || !shown;
   if (!text) return;
-  const amount = (number) => (unit === "MB" ? Math.round(number / 1e6) : number);
-  element("working-text").textContent = all ? `${text}, ${amount(done)} of ${amount(all)}${unit ? ` ${unit}` : ""}` : text;
+  const amount = (number) => Math.round(number / 1e6);
+  element("working-text").textContent = unit === "MB" && all ? `${text}, ${amount(done)} of ${amount(all)} MB` : text;
   const bar = element("working-bar");
   if (all) {
     bar.max = all;
@@ -193,6 +232,12 @@ function showWorking(text, done, all, unit) {
   } else {
     bar.removeAttribute("value");
   }
+}
+
+/** Show the last ranking again, for example after a question that was cancelled. */
+function backToLast() {
+  showWorking(null);
+  if (shown) riseAgain();
 }
 
 function make(tag, text, className) {
@@ -210,40 +255,93 @@ function linkTo(document, page) {
   return link;
 }
 
-function showResult(question, library, passages, notes = library.leftOut ?? []) {
-  shown = asJson(question, library, passages);
+function showResult(question, library, ranking, notes = library.leftOut ?? []) {
+  order = ranking;
+  const best = ranking.slice(0, TOP).map(({ passage }) => passage);
+  shown = asJson(question, library, best);
+  element("facts").textContent = `Best of ${count(library.sections.length, "section")}`;
   element("asked").textContent = question.task;
-  element("facts").textContent = `Best of ${count(library.sections.length, "section")} in ${count(library.documents.length, "document")}`;
   element("note").textContent = notes.join(" ");
   element("note").hidden = !notes.length;
   element("copy").textContent = "Copy JSON";
-  element("sections").replaceChildren(...passages.map(({ section, text }) => {
-    const item = make("li");
+  element("sections").replaceChildren(...best.map(({ section, text }, place) => {
+    const item = make("li", "", "waiting");
     const title = make("h3");
-    title.append(make("mark", section.title));
-    const source = make("p", "", "source");
-    source.append(linkTo(section.document, section.page));
-    item.append(title, source, make("p", text, "passage"));
+    const button = make("button");
+    const more = make("div", "", "more");
+    button.type = "button";
+    button.append(make("span", place + 1), make("span"));
+    button.lastChild.append(make("mark", section.title));
+    button.addEventListener("click", () => openCard(button.getAttribute("aria-expanded") === "true" ? null : item));
+    title.append(button);
+    const whole = make("button", "Read all", "whole");
+    const row = make("div", "", "row");
+    whole.type = "button";
+    whole.addEventListener("click", () => {
+      const short = more.firstChild.classList.toggle("short");
+      whole.textContent = short ? "Read all" : "Less";
+      whole.setAttribute("aria-expanded", String(!short));
+    });
+    row.append(linkTo(section.document, section.page), whole);
+    more.append(make("p", text, "passage short"), row);
+    item.append(title, more);
     return item;
   }));
   showWorking(null);
-  for (const item of element("sections").children) shorten(item);
+  openCard(element("sections").firstChild);
+  element("sections").scrollTop = 0;
+  point(null);
+  if (filled !== library) {
+    filled = library;
+    index.fill(library.documents.map(({ name, title, sections }) => ({
+      name, title: title ?? name.replace(/\.pdf$/i, ""), sections: sections.map((section) => ({ title: section.title, text: "" })),
+    })).map((document, number) => {
+      const texts = library.documents[number].passages;
+      const first = new Map();
+      for (const { section, text } of texts) if (!first.has(section)) first.set(section, text);
+      document.sections.forEach((section, place) => { section.text = first.get(place) ?? ""; });
+      return document;
+    }));
+  }
+  riseAgain();
 }
 
-/** Show four lines of a long passage, and the rest on demand. */
-function shorten(item) {
-  const passage = item.querySelector(".passage");
-  passage.classList.add("short");
-  if (passage.scrollHeight <= passage.clientHeight + 1) return;
-  const button = make("button", "Show the whole passage", "more");
-  button.type = "button";
-  button.setAttribute("aria-expanded", "false");
-  button.addEventListener("click", () => {
-    const short = passage.classList.toggle("short");
-    button.textContent = short ? "Show the whole passage" : "Show less";
-    button.setAttribute("aria-expanded", String(!short));
+/** Let the sheets of the card index rise, and the best ones fly into the list. */
+function riseAgain() {
+  const { sections } = filled;
+  const numbers = new Map(sections.map((section, number) => [section, number]));
+  const scores = new Array(sections.length).fill(0);
+  for (const { passage, similarity } of order) scores[numbers.get(passage.section)] = similarity;
+  const items = [...element("sections").children];
+  for (const item of items) item.classList.add("waiting");
+  index.ask(scores, order.slice(0, TOP).map(({ passage }) => numbers.get(passage.section)), {
+    landing: (place) => items[place].getBoundingClientRect(),
+    landed: (place) => items[place].classList.remove("waiting"),
   });
-  item.append(button);
+}
+
+/** Show the passage of one card, and close the others. */
+function openCard(item) {
+  for (const card of element("sections").children) {
+    card.querySelector("button").setAttribute("aria-expanded", String(card === item));
+    card.querySelector(".more").hidden = card !== item;
+  }
+  const passage = item?.querySelector(".short");
+  if (passage) item.querySelector(".whole").hidden = passage.scrollHeight <= passage.clientHeight + 1;
+}
+
+/** Say which section stands at a place in the card index. */
+function point(number) {
+  index.touch(number);
+  if (number === null || !filled) {
+    element("pointed").textContent = "Each sheet is a section. The closer it comes to the question, the higher it stands.";
+    return;
+  }
+  const section = filled.sections[number];
+  const place = order.findIndex(({ passage }) => passage.section === section);
+  const title = make("strong", section.title);
+  const similarity = place < 0 ? "" : `, similarity ${order[place].similarity.toFixed(2)}`;
+  element("pointed").replaceChildren(title, `${place < 0 ? "Without text" : `${ordinal(place + 1)} of ${filled.sections.length}`}${similarity}. ${section.document.name}, page ${section.page}`);
 }
 
 /** The same form as collection.py writes. */
@@ -269,18 +367,12 @@ function asJson({ persona, task }, { documents }, passages) {
   };
 }
 
-function showDocuments() {
-  const entries = own ? own.files.map((file) => make("li", file.name)) : guides.documents.map((document) => {
-    const item = make("li");
-    const link = make("a", document.name);
-    link.href = document.url;
-    link.target = "_blank";
-    link.rel = "noopener";
-    item.append(link, make("span", document.title));
-    return item;
-  });
-  element("documents").replaceChildren(...entries);
+function showWhere() {
+  element("where").textContent = own
+    ? `${own.library ? "Searches" : "Will search"} ${count(own.files.length, "PDF")} of yours: ${own.files.map((file) => file.name).join(", ")}`
+    : "Searches six NIST security guides.";
   element("guides").hidden = !own;
+  element("next").hidden = Boolean(own);
 }
 
 function chooseFiles(files) {
@@ -289,27 +381,54 @@ function chooseFiles(files) {
   own = { files: [...files] };
   element("files").value = "";
   showProblem("");
-  showDocuments();
+  showWhere();
+  startReader();
+  element("task").focus({ preventScroll: true });
+  element("task").select();
 }
 
 function chooseGuides() {
   own = null;
   showProblem("");
-  showDocuments();
+  showWhere();
 }
 
-function showExample(example) {
+function showExample(number) {
   cancel();
   chooseGuides();
-  element("persona").value = example.persona;
-  element("task").value = example.task;
-  const { title, rank: place } = example.right;
-  const notes = place === 1 ? [] : [`A miss: the right section, "${title}", comes ${ordinal(place)}.`];
-  showResult(example, guides, rank(example.vector, guides), notes);
+  example = number;
+  const { persona, task, right, vector } = examples[number];
+  element("persona").value = persona;
+  element("task").value = task;
+  const notes = right.rank === 1 ? [] : [`The right section, "${right.title}", comes ${ordinal(right.rank)}.`];
+  showResult({ persona, task }, guides, rank(vector, guides), notes);
 }
 
-function goToAnswer() {
-  if (!matchMedia("(min-width: 900px)").matches) element("answer").scrollIntoView();
+function goToIndex() {
+  scrollTo({ top: 0, behavior: still.matches ? "auto" : "smooth" });
+}
+
+function listExamples() {
+  const tell = ({ persona, task, right }) => {
+    element("tried").replaceChildren(make("strong", task), `${persona}. The right section, "${right.title}", came ${ordinal(right.rank)}.`);
+  };
+  const sorted = examples.map((one, number) => ({ ...one, number })).sort((a, b) => a.right.rank - b.right.rank);
+  element("examples").replaceChildren(...sorted.map((one) => {
+    const item = make("li");
+    const { rank: place } = one.right;
+    const button = make("button", place, place === 1 ? "first" : place <= TOP ? "near" : "far");
+    button.type = "button";
+    button.setAttribute("aria-label", `${one.task}: right section in ${ordinal(place)} place`);
+    button.addEventListener("pointerenter", () => tell(one));
+    button.addEventListener("focus", () => tell(one));
+    button.addEventListener("click", () => {
+      goToIndex();
+      showExample(one.number);
+    });
+    item.append(button);
+    return item;
+  }));
+  element("tried").textContent = wide.matches ? "Point at a sheet to read its question." : "Touch a sheet to run its question.";
 }
 
 async function copy() {
@@ -322,50 +441,90 @@ async function copy() {
   setTimeout(() => { element("copy").textContent = "Copy JSON"; }, 2000);
 }
 
+function makeIndex() {
+  const canvas = element("index");
+  const context = canvas.getContext("webgl2", { alpha: true, antialias: true, powerPreference: "high-performance" });
+  return context ? new CardIndex(canvas, context, element("place"), still.matches) : new FlatIndex(canvas, element("place"));
+}
+
+/** Resolves when the browser has shown what is on the page, or after a moment if the page is covered. */
+function shownOnce() {
+  return Promise.race([
+    new Promise((resolve) => { requestAnimationFrame(() => setTimeout(resolve)); }),
+    new Promise((resolve) => { setTimeout(resolve, 200); }),
+  ]);
+}
+
 async function start() {
   const [content, vectors] = await Promise.all([
     get("guides/guides.json").then((response) => response.json()),
     get("guides/vectors.bin").then((response) => response.arrayBuffer()),
+    document.fonts.load('700 25px "Source Sans 3"'), // the sheets are written with it
   ]);
   const all = new Int8Array(vectors);
   const size = content.vectorSize;
-  const documents = content.documents;
-  guides = { ...makeLibrary(documents, all), modelSize: content.modelSize };
-  const examples = content.examples.map((example, index) => {
-    const at = (guides.passages.length + index) * size;
-    return { ...example, vector: all.subarray(at, at + size) };
+  const { documents } = content;
+  guides = { ...makeLibrary(documents, all), modelSize: content.modelSize, readerSize: content.readerSize };
+  examples = content.examples.map((one, number) => {
+    const at = (guides.passages.length + number) * size;
+    return { ...one, vector: all.subarray(at, at + size) };
   });
-  element("examples").replaceChildren(...examples.map((example) => {
+  element("documents").replaceChildren(...documents.map(({ name, title, url }) => {
     const item = make("li");
-    const button = make("button", "", "example");
-    button.type = "button";
-    button.append(make("span", example.task), make("span", `${example.persona}, right section in ${ordinal(example.right.rank)} place`, "quiet"));
-    button.addEventListener("click", () => {
-      showExample(example);
-      goToAnswer();
-    });
-    item.append(button);
+    const link = make("a", `${title}, ${name}`);
+    link.href = url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    item.append(link);
     return item;
   }));
-  showExample(examples[0]);
+  listExamples();
+  element("persona").value = examples[0].persona;
+  element("task").value = examples[0].task;
+  await shownOnce(); // building the index takes a moment
+  index = makeIndex();
+  showExample(0);
 }
 
 element("question").addEventListener("submit", (event) => {
   event.preventDefault();
-  answerQuestion(element("persona").value.trim(), element("task").value.trim());
-  goToAnswer();
+  if (!wide.matches) goToIndex();
+  answerQuestion(element("persona").value.trim(), element("task").value.trim()).then(showWhere);
+});
+element("task").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.shiftKey) return;
+  event.preventDefault();
+  element("question").requestSubmit();
+});
+element("question").addEventListener("input", () => { // whoever writes a question will need the model
+  loadingModel ??= fetchModel();
+  loadingModel.catch(() => { loadingModel = null; });
+});
+element("next").addEventListener("click", () => {
+  if (!wide.matches) goToIndex();
+  showExample((example + 1) % examples.length);
 });
 element("files").addEventListener("change", (event) => chooseFiles(event.target.files));
-element("guides").addEventListener("click", chooseGuides);
+for (const sign of ["pointerenter", "pointerdown", "focusin"]) element("own").addEventListener(sign, () => { if (guides) startReader(); });
+element("guides").addEventListener("click", () => showExample(example));
 element("copy").addEventListener("click", copy);
 element("cancel").addEventListener("click", () => {
   cancel();
-  showWorking(null);
+  backToLast();
 });
+element("view").addEventListener("pointermove", (event) => {
+  if (!index || !filled) return;
+  index.point(event.clientX, event.clientY);
+  if (!running) point(event.target.closest(".lead, .answer, a") ? null : index.at(event.clientX, event.clientY));
+});
+element("view").addEventListener("pointerleave", () => { if (filled && !running) point(null); });
 
 let dragDepth = 0;
-const markDrop = (on) => element("drop").toggleAttribute("data-over", on);
-addEventListener("dragenter", () => markDrop(++dragDepth > 0));
+const markDrop = (on) => document.body.toggleAttribute("data-over", on);
+addEventListener("dragenter", () => {
+  if (guides) startReader();
+  markDrop(++dragDepth > 0);
+});
 addEventListener("dragleave", () => markDrop(--dragDepth > 0));
 addEventListener("dragover", (event) => event.preventDefault());
 addEventListener("drop", (event) => {

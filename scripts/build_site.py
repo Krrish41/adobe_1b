@@ -5,11 +5,14 @@ python scripts/get_model.py && python scripts/build_site.py
 The parts of the engines are downloaded once into .cache/ and checked.
 """
 
+import compileall
 import hashlib
 import json
+import py_compile
 import shutil
 import sys
 import tarfile
+import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -46,6 +49,7 @@ ENGINES = {
     "https://cdn.jsdelivr.net/npm/@huggingface/tokenizers@0.3.0/dist/tokenizers.min.mjs":
         "4878884d45fb48400e0cdb3c9ba1af906ea737260c7beda874aaae3b3490edd6",
 }
+READER_FILES = ["pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.zip", "pypdfium2-5.16.1-py3-none-pyemscripten_2026_0_wasm32.whl", "reader.zip"]
 GUIDES = {
     "csf": ("NIST CSWP 29", "Cybersecurity Framework 2.0"),
     "zero-trust": ("NIST SP 800-207", "Zero Trust Architecture"),
@@ -54,12 +58,17 @@ GUIDES = {
     "ai": ("NIST AI 100-1", "AI Risk Management Framework"),
     "identity": ("NIST SP 800-63-4", "Digital Identity Guidelines"),
 }
-EXAMPLES = [  # from questions.json. The last one shows a miss.
+EXAMPLES = [  # the questions that the page shows first, before the others of questions.json. The last one is a miss.
     "Keep passwords and keys out of container images",
     "Find out what happens if an attacker steals an employee's password",
     "Check an AI system for discrimination against groups of people",
     "Avoid being locked in to one vendor of security products",
 ]
+# Parts of the Python library that the reader never imports
+UNUSED = {
+    "_pyio", "_pyrepl", "bdb", "doctest", "ftplib", "html", "http", "idlelib", "imaplib", "mailbox", "multiprocessing", "optparse",
+    "pdb", "pickletools", "plistlib", "pstats", "pydoc", "smtplib", "tomllib", "trace", "unittest", "wsgiref", "xml", "xmlrpc",
+}
 
 
 def download(url, sha256):
@@ -72,6 +81,20 @@ def download(url, sha256):
         path.unlink()
         raise SystemExit(f"build_site.py: {url} doesn't have the expected checksum")
     return path
+
+
+def compile_python(archive):
+    """Replace the .py files in a ZIP by compiled ones. Python starts in a third of the time then."""
+    with tempfile.TemporaryDirectory() as name:
+        folder = Path(name)
+        with zipfile.ZipFile(archive) as packed:
+            packed.extractall(folder)
+        compileall.compile_dir(folder, quiet=1, legacy=True, stripdir=name, invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as packed:
+            for path in sorted(folder.rglob("*")):
+                part = path.relative_to(folder)
+                if path.is_file() and path.suffix != ".py" and Path(part.parts[0]).stem not in UNUSED:
+                    packed.write(path, part.as_posix())
 
 
 def add_engines(folder):
@@ -89,6 +112,12 @@ def add_engines(folder):
         packed.write(ranking.__file__, "section_ranking/ranking.py")
         for path in sorted(Path(pdf_outline.__file__).parent.glob("*.py")):
             packed.write(path, f"pdf_outline/{path.name}")
+    version = json.loads((folder / "pyodide-lock.json").read_text(encoding="utf-8"))["info"]["python"]
+    if version.startswith("%d.%d." % sys.version_info[:2]):
+        for archive in [folder / "python_stdlib.zip", *folder.glob("*.whl"), folder / "reader.zip"]:
+            compile_python(archive)
+    else:
+        print(f"build_site.py: Pyodide has Python {version}. Built with another version, the page works but starts slower.")
 
 
 def add_guides(folder):
@@ -107,11 +136,10 @@ def add_guides(folder):
     ranker = ByPassages([section for key, outline in outlines.items() for section in sections_of(key, outline)], encoder)
     examples = []
     for persona, task, key, labels in content["questions"]:
-        if task in EXAMPLES:
-            order = ranker.order(f"{persona}. {task}")
-            rank, right = next((i, section) for i, section in enumerate(order, 1) if is_wanted(section, key, labels))
-            examples.append({"persona": persona, "task": task, "right": {"title": right.title, "rank": rank}})
-    examples.sort(key=lambda example: EXAMPLES.index(example["task"]))
+        order = ranker.order(f"{persona}. {task}")
+        rank, right = next((i, section) for i, section in enumerate(order, 1) if is_wanted(section, key, labels))
+        examples.append({"persona": persona, "task": task, "right": {"title": right.title, "rank": rank}})
+    examples.sort(key=lambda example: EXAMPLES.index(example["task"]) if example["task"] in EXAMPLES else len(EXAMPLES))
 
     questions = encoder.encode([f"{example['persona']}. {example['task']}" for example in examples])
     vectors = np.concatenate([ranker.vectors, questions])
@@ -119,6 +147,7 @@ def add_guides(folder):
     about = {
         "vectorSize": vectors.shape[1],
         "modelSize": (MODEL / "model_quint8_avx2.onnx").stat().st_size,
+        "readerSize": sum((folder.parent / "engine" / name).stat().st_size for name in READER_FILES),
         "examples": examples,
         "documents": guides,
     }

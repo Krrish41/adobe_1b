@@ -12,12 +12,12 @@ requires-python = ">=3.13"
 dependencies = [
     "numpy==2.6.0",
     "onnxruntime==1.32.0",
-    "pdf-outline @ https://github.com/Krrish41/PDF_Processing_Solution/archive/4f18a1da5868bac587f922f523cd5347edb2de29.zip",
+    "pdf-outline @ https://github.com/Krrish41/PDF_Processing_Solution/archive/379b59fa64fa623351ecb1b8bb6788a7e53382eb.zip",
     "tokenizers==1.0.1",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=9", "reportlab>=5"]
+dev = ["pillow>=12", "pytest>=9", "reportlab>=5"]
 page = ["playwright>=1.66"]
 
 [project.scripts]
