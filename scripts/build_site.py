@@ -1,4 +1,4 @@
-"""Builds the web page into _site: page, engines, model, and six guides that are read and encoded beforehand.
+"""Builds the web page into _site: page, engines and model. scripts/encode_guides.py has made site/guides/ before.
 
 python scripts/get_model.py && python scripts/build_site.py
 
@@ -19,20 +19,12 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-import numpy as np
 import pdf_outline
-from pdf_outline import extract_outline
-
-from documents import read_questions
-from evaluate import ByPassages, is_wanted
-from section_ranking import Encoder, ranking, sections_of
+from section_ranking import ranking
 from section_ranking.encoder import MODEL
 
 ROOT = Path(__file__).parent.parent
 SITE = ROOT / "site"
-sys.path.insert(0, str(SITE))
-from browser import for_page  # noqa: E402
-
 PYODIDE = (
     "https://registry.npmjs.org/pyodide/-/pyodide-314.0.8.tgz",
     "9a52704e0ae5b07aaacb8e4fed9f1658e8024694a078695ea45ac79dee4cefcb",
@@ -52,20 +44,6 @@ ENGINES = {
         "4878884d45fb48400e0cdb3c9ba1af906ea737260c7beda874aaae3b3490edd6",
 }
 READER_FILES = ["pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.pack", "pypdfium2-5.16.1-py3-none-pyemscripten_2026_0_wasm32.whl", "reader.pack"]
-GUIDES = {
-    "csf": ("NIST CSWP 29", "Cybersecurity Framework 2.0"),
-    "zero-trust": ("NIST SP 800-207", "Zero Trust Architecture"),
-    "incidents": ("NIST SP 800-61r3", "Incident Response"),
-    "containers": ("NIST SP 800-190", "Application Container Security"),
-    "ai": ("NIST AI 100-1", "AI Risk Management Framework"),
-    "identity": ("NIST SP 800-63-4", "Digital Identity Guidelines"),
-}
-EXAMPLES = [  # the questions that the page shows first, before the others of questions.json. The last one is a miss.
-    "Keep passwords and keys out of container images",
-    "Find out what happens if an attacker steals an employee's password",
-    "Check an AI system for discrimination against groups of people",
-    "Avoid being locked in to one vendor of security products",
-]
 # Parts of the Python library that the reader never imports
 UNUSED = {
     "_pyio", "_pyrepl", "bdb", "doctest", "ftplib", "html", "http", "idlelib", "imaplib", "mailbox", "multiprocessing", "optparse",
@@ -122,38 +100,13 @@ def add_engines(folder):
         print(f"build_site.py: Pyodide has Python {version}. Built with another version, the page works but starts slower.")
 
 
-def add_guides(folder):
-    """Write the guides as the page gets them, with one vector of 8-bit numbers per passage and example."""
-    folder.mkdir()
-    content, files = read_questions()
-    outlines = {key: extract_outline(path) for key, path in files.items()}
-    guides = []
-    for key, outline in outlines.items():
-        name, title = GUIDES[key]
-        document = for_page(key, outline)
-        del document["forModel"]
-        guides.append({"name": name, "title": title, "url": content["documents"][key], **document})
-
-    encoder = Encoder()
-    ranker = ByPassages([section for key, outline in outlines.items() for section in sections_of(key, outline)], encoder)
-    examples = []
-    for persona, task, key, labels in content["questions"]:
-        order = ranker.order(f"{persona}. {task}")
-        rank, right = next((i, section) for i, section in enumerate(order, 1) if is_wanted(section, key, labels))
-        examples.append({"persona": persona, "task": task, "right": {"title": right.title, "rank": rank}})
-    examples.sort(key=lambda example: EXAMPLES.index(example["task"]) if example["task"] in EXAMPLES else len(EXAMPLES))
-
-    questions = encoder.encode([f"{example['persona']}. {example['task']}" for example in examples])
-    vectors = np.concatenate([ranker.vectors, questions])
-    (folder / "vectors.i8").write_bytes((vectors * 127 / np.abs(vectors).max()).round().astype(np.int8).tobytes())
-    about = {
-        "vectorSize": vectors.shape[1],
-        "modelSize": (MODEL / "model_quint8_avx2.onnx").stat().st_size,
-        "readerSize": sum((folder.parent / "engine" / name).stat().st_size for name in READER_FILES),
-        "examples": examples,
-        "documents": guides,
-    }
-    (folder / "guides.json").write_text(json.dumps(about, ensure_ascii=False), encoding="utf-8")
+def add_sizes(target):
+    """Tell the page how large the model and the parts of the reader are."""
+    path = target / "guides" / "guides.json"
+    about = json.loads(path.read_text(encoding="utf-8"))
+    about["modelSize"] = (target / "engine" / "model_quint8_avx2.onnx").stat().st_size
+    about["readerSize"] = sum((target / "engine" / name).stat().st_size for name in READER_FILES)
+    path.write_text(json.dumps(about, ensure_ascii=False), encoding="utf-8")
 
 
 def build(target):
@@ -161,7 +114,7 @@ def build(target):
         shutil.rmtree(target)
     shutil.copytree(SITE, target, ignore=shutil.ignore_patterns("browser.py", "__pycache__"))
     add_engines(target / "engine")
-    add_guides(target / "guides")
+    add_sizes(target)
     files = [path for path in target.rglob("*") if path.is_file()]
     print(f"{len(files)} files, {sum(path.stat().st_size for path in files) / 1e6:.1f} MB in {target}")
 

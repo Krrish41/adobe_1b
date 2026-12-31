@@ -45,13 +45,15 @@ The model is downloaded once, in a fixed version with a checksum, and is part of
 
 ## How well it works
 
-36 questions about the six NIST guides in `documents/`, which have 336 sections. They were written from the tables of contents before the first ranking, by the author of this repository. Measured on 2027-01-01:
+36 questions about the six NIST guides in `documents/`, which have 336 sections. They were written from the tables of contents before the first ranking, by the author of this repository. Measured on 2027-01-01 on a laptop with an Intel i7-12700H:
 
 | Method | Right section first | In the top 3 | In the top 5 |
 | :--- | ---: | ---: | ---: |
 | Passages with title, this package | 20 | 26 | 27 |
 | Whole sections | 18 | 24 | 26 |
 | Search for the same words (BM25) | 12 | 20 | 23 |
+
+Another computer can give other numbers. On one of GitHub's servers, which encoded the guides itself, 17 sections came first and not 20. The likely reason is rounding: the 8-bit model reacts to differences in the last digits, the full model of 90 MB hardly does. The full model is not better, it reaches 16, 25 and 27 on the laptop. Each test run on GitHub prints the numbers of its server.
 
 On the three example collections of the hackathon it does badly: of the five expected sections of each, 1, 1 and 0 are in its top five. `python scripts/evaluate.py --verbose` prints the rank for each question, and `--collections` with the folder of these examples adds them.
 
@@ -70,6 +72,8 @@ IMAGE=section-ranking pytest
 ```
 
 One test starts the container without a network and with 200 MB of memory.
+
+The page shows the guides as `python scripts/encode_guides.py` has read and encoded them, on the same laptop on 2026-12-31 (UTC). The result lies in `site/guides/`, so that the ranking doesn't depend on the server that builds the page. A change of the engine needs a new run, and a test notices if it is missing.
 
 ## What it can't do
 

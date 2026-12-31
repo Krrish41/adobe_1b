@@ -13,6 +13,7 @@ search for the words of the question (BM25).
 import argparse
 import json
 import math
+import platform
 import re
 from collections import Counter
 from pathlib import Path
@@ -24,6 +25,13 @@ from section_ranking import Encoder, best_first, passages_of, sections_of
 
 def words(text):
     return re.findall(r"\w+", text.lower())
+
+
+def processor():
+    """The name of the processor. The 8-bit model gives slightly other numbers on others, so it belongs to each result."""
+    about = Path("/proc/cpuinfo")
+    names = re.findall(r"model name\s*: (.+)", about.read_text()) if about.exists() else []
+    return names[0] if names else platform.processor()
 
 
 class ByPassages:
@@ -83,7 +91,7 @@ def is_wanted(section, document, labels):
 def judge_questions(encoder, verbose):
     content, files = read_questions()
     sections = [section for name, path in files.items() for section in sections_of(name, extract_outline(path))]
-    print(f"{len(content['questions'])} questions, {len(files)} documents, {len(sections)} sections")
+    print(f"{len(content['questions'])} questions, {len(files)} documents, {len(sections)} sections, on {processor()}")
     print(f"{'':22}{'first':>8}{'top 3':>8}{'top 5':>8}{'mean 1/rank':>14}")
     for method in METHODS:
         ranker = method(sections, encoder)
@@ -94,7 +102,7 @@ def judge_questions(encoder, verbose):
             ranks.append(rank)
             if verbose and method is ByPassages:
                 print(f"  {rank:3}  {task}  ->  {order[0].document}: {order[0].title}")
-        shares = "".join(f"{sum(rank <= top for rank in ranks) / len(ranks):8.0%}" for top in (1, 3, 5))
+        shares = "".join(f"{sum(rank <= top for rank in ranks):8}" for top in (1, 3, 5))
         print(f"{method.name:22}{shares}{sum(1 / rank for rank in ranks) / len(ranks):14.2f}")
 
 

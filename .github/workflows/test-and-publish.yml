@@ -24,7 +24,8 @@ jobs:
           cache-dependency-path: pyproject.toml
       - run: python scripts/get_model.py
       - run: pip install ".[dev]"
-      - run: pytest tests/test_ranking.py tests/test_encoder.py tests/test_collection.py
+      - run: pytest tests/test_ranking.py tests/test_encoder.py tests/test_collection.py tests/test_guides.py
+      - run: python scripts/evaluate.py # the numbers differ between processors, so each run shows its own
 
   container:
     runs-on: ubuntu-latest
