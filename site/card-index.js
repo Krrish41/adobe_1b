@@ -17,6 +17,8 @@ const LEAN = -0.13;
 const TURN = [0.6, -0.2]; // how the index lies before the eye
 const ASIDE = 0.2; // room between drawers
 const WIDEST = 480; // a flying sheet in CSS pixels, more would be blurred
+const PRINT = 18 / 25; // size of a title in the list, compared with a sheet that is 256 pixels wide
+const PULL = 0.3; // share of the time in which a sheet that somebody takes out is still in its drawer
 const CELL = [256, Math.round(256 * SHEET[1] * WRITTEN)];
 
 const clamp = (value) => Math.min(1, Math.max(0, value));
@@ -28,7 +30,8 @@ const spring = (share) => 1 - Math.exp(-6 * share) * Math.cos(7.5 * share) * (1 
 const SHEET_SHAPE = `
   attribute vec4 aCell;
   attribute vec4 aState; // light, yellow, end of the title, opacity
-  varying vec2 vUv;
+  attribute vec2 aFold; // how much is folded away from below, how much smaller the print is
+  varying vec2 vUv, vFold;
   varying vec4 vCell, vState;
   varying vec3 vWorld;
   varying float vHigh;
@@ -36,6 +39,7 @@ const SHEET_SHAPE = `
     vUv = uv;
     vCell = aCell;
     vState = aState;
+    vFold = aFold;
     vec4 at = instanceMatrix * vec4(position, 1.0);
     vHigh = at.y;
     vec4 world = modelMatrix * at;
@@ -47,28 +51,31 @@ const SHEET_COLOR = `
   uniform sampler2D uMap;
   uniform vec3 uStrip, uAlong;
   uniform float uPower, uFloor;
-  varying vec2 vUv;
+  varying vec2 vUv, vFold;
   varying vec4 vCell, vState;
   varying vec3 vWorld;
   varying float vHigh;
   void main() {
     if (vHigh < uFloor) discard;
-    vec2 at = vec2(gl_FrontFacing ? vUv.x : 1.0 - vUv.x, 1.0 - vUv.y);
+    vec2 paperAt = vec2(gl_FrontFacing ? vUv.x : 1.0 - vUv.x, 1.0 - vUv.y);
+    vec2 end = vec2(1.0, 1.0 - vFold.x);
+    if (paperAt.y > end.y) discard;
+    vec2 at = paperAt * (1.0 + vFold.y);
     float text = 1.0;
     float yellow = 0.0;
-    if (gl_FrontFacing) {
+    if (gl_FrontFacing && at.x < 1.0 && at.y < 1.0) {
       if (at.y < ${WRITTEN.toFixed(2)}) {
         text = texture2D(uMap, vCell.xy + vec2(at.x, at.y / ${WRITTEN.toFixed(2)}) * vCell.zw).r;
         yellow = vState.y * step(0.045, at.x) * step(at.x, 0.955) * step(0.035, at.y) * step(at.y, vState.z * ${WRITTEN.toFixed(2)});
       } else {
         float row = at.y * 26.0;
-        float end = 0.62 + 0.3 * fract(sin(floor(row) * 12.9 + vCell.x * 78.2 + vCell.y * 37.7) * 43758.5);
-        text = 1.0 - 0.34 * step(0.35, fract(row)) * step(fract(row), 0.62) * step(0.08, at.x) * step(at.x, end);
+        float stop = 0.62 + 0.3 * fract(sin(floor(row) * 12.9 + vCell.x * 78.2 + vCell.y * 37.7) * 43758.5);
+        text = 1.0 - 0.34 * step(0.35, fract(row)) * step(fract(row), 0.62) * step(0.08, at.x) * step(at.x, stop);
       }
     }
     vec3 paper = mix(vec3(0.05, 0.075, 0.12), vec3(1.0, 0.985, 0.95), text);
     paper *= mix(vec3(1.0), vec3(1.0, 0.83, 0.2), yellow);
-    vec2 rim = min(at, 1.0 - at) * vec2(${SHEET[0].toFixed(2)}, ${SHEET[1].toFixed(2)});
+    vec2 rim = min(paperAt, end - paperAt) * vec2(${SHEET[0].toFixed(2)}, ${SHEET[1].toFixed(2)});
     paper *= mix(0.6, 1.0, smoothstep(0.0, 0.014, min(rim.x, rim.y)));
     vec3 off = vWorld - uStrip;
     float apart = length(off - uAlong * dot(off, uAlong));
@@ -259,10 +266,11 @@ export class CardIndex {
       const x = ((index % columns) - (columns - 1) / 2) * (SHEET[0] + ASIDE);
       const front = this.size[1] / 2 - 0.12 - Math.floor(index / columns) * (deep + 0.34);
       const step = Math.min(0.16, (deep - 0.2) / sections.length);
+      const askew = Math.min(0.0175, step * 0.7); // more, and neighbours would cut through each other at the edges
       this.addDrawer(documents[index], x, front, deep);
       return sections.map((section, place) => ({
-        ...section, x, z: front - 0.08 - (place + 0.5) * step, turn: (Math.sin(place * 91.7 + index * 13.1) * 0.5) * 0.035,
-        now: 0, from: 0, to: 0, light: 0.3, lightFrom: 0.3, lightTo: 0.3, yellow: 0, best: false,
+        ...section, x, z: front - 0.08 - (place + 0.5) * step, turn: Math.sin(place * 91.7 + index * 13.1) * askew,
+        drawer: index, out: 0, gone: false, now: 0, from: 0, to: 0, light: 0.3, lightFrom: 0.3, lightTo: 0.3, yellow: 0, best: false,
       }));
     });
     this.drawAtlas();
@@ -293,12 +301,14 @@ export class CardIndex {
     this.drawers.clear();
     this.atlas?.dispose();
     this.flights = [];
+    this.held = null;
   }
 
   build(sheets, floor) {
     const form = sheetForm.clone();
     form.setAttribute("aCell", new InstancedBufferAttribute(new Float32Array(sheets.flatMap(({ cell }) => cell)), 4));
     form.setAttribute("aState", new InstancedBufferAttribute(new Float32Array(sheets.length * 4), 4));
+    form.setAttribute("aFold", new InstancedBufferAttribute(new Float32Array(sheets.length * 2), 2));
     const material = new ShaderMaterial({
       uniforms: { ...this.light, uMap: { value: this.atlas }, uFloor: { value: floor } },
       vertexShader: SHEET_SHAPE,
@@ -399,9 +409,26 @@ export class CardIndex {
   }
 
   matrixOf(sheet, matrix) {
+    if (sheet.gone) return matrix.makeScale(0, 0, 0);
     matrix.makeRotationFromQuaternion(this.leaning(sheet));
-    matrix.setPosition(sheet.x, REST + RISE * sheet.now, sheet.z);
-    return matrix;
+    return matrix.setPosition(this.standing(sheet, sheet.out, this.spot ??= new Vector3()));
+  }
+
+  /** Where the lower edge of a sheet is. It slides in its own plane: straight up it would cut through those in front, because it leans. */
+  standing(sheet, higher, at = new Vector3()) {
+    const up = REST + RISE * sheet.now + higher;
+    return at.set(sheet.x, up * Math.cos(LEAN), sheet.z + up * Math.sin(LEAN));
+  }
+
+  /** How much of a sheet looks out above those in front of it, in widths of a sheet. `height` tells how high one stands. */
+  seen(number, height) {
+    const sheet = this.sheets[number];
+    const own = height(sheet);
+    let free = SHEET[1] + REST + own - WALL;
+    for (let other = number - 1; this.sheets[other]?.drawer === sheet.drawer; other--) {
+      free = Math.min(free, own - height(this.sheets[other]) + (this.sheets[other].z - sheet.z) * Math.tan(TURN[0]));
+    }
+    return free;
   }
 
   leaning({ turn }) {
@@ -412,15 +439,20 @@ export class CardIndex {
 
   // Time
 
+  /** True while a sheet is on its way out of its drawer or back. */
+  get carrying() {
+    return Boolean(this.held && !this.held.rests);
+  }
+
   wake() {
-    if (this.frame || !this.visible || document.hidden) return;
+    if (this.frame || !(this.visible || this.carrying) || document.hidden) return;
     this.last = performance.now();
     this.frame = requestAnimationFrame((now) => this.tick(now));
   }
 
   tick(now) {
     this.frame = null;
-    if (!this.visible) return;
+    if (!this.visible && !this.carrying) return;
     if (now - this.last < 7) { // 120 pictures in a second are enough, also on faster screens
       this.frame = requestAnimationFrame((next) => this.tick(next));
       return;
@@ -432,11 +464,12 @@ export class CardIndex {
     for (const tween of this.tweens) tween(passed);
     const moving = this.pose(passed);
     this.shine();
+    if (this.carrying) this.carry(passed);
     const landed = this.flights.length ? this.fly(passed) : [];
     this.renderer.render(this.scene, this.camera);
     for (const flight of landed) flight.landed(); // only now, so that the layout is read once
-    if (moving || this.tweens.size || this.flights.length) {
-      this.frame = requestAnimationFrame((next) => this.tick(next));
+    if (moving || this.tweens.size || this.flights.length || this.carrying) {
+      this.frame ??= requestAnimationFrame((next) => this.tick(next));
     } else if (this.detail < 1) { // the picture that stays is a sharp one
       this.sharpness(1);
       this.renderer.render(this.scene, this.camera);
@@ -559,22 +592,130 @@ export class CardIndex {
     return hit ? hit.instanceId : null;
   }
 
-  /** Lift the sheet under the pointer a little, and lay the last one back. */
+  /** Lift the sheet under the pointer until its title can be read, and lay the last one back. */
   touch(index) {
     if (index === this.touched) return;
-    const lift = (number, by) => {
+    const lift = (number, up) => {
       const sheet = this.sheets[number];
       if (!sheet) return;
       const { light, now } = sheet;
+      const title = sheet.titleEnd * WRITTEN * SHEET[1] + 0.03;
+      const by = up ? Math.min(0.5, Math.max(0.1, title - this.seen(number, ({ to }) => RISE * to))) / RISE : 0;
       this.tween(0.22, (share) => {
-        sheet.now = mix(now, sheet.to + by * 0.1, settle(share));
-        sheet.light = mix(light, by ? 1.05 : sheet.lightTo, settle(share));
+        sheet.now = mix(now, sheet.to + by, settle(share));
+        sheet.light = mix(light, up ? 1.05 : sheet.lightTo, settle(share));
         this.put(sheet, number);
       });
     };
-    lift(this.touched, 0);
-    lift(index, 1);
+    lift(this.touched, false);
+    lift(index, true);
     this.touched = index;
+  }
+
+  // A sheet in the hand
+
+  /** Take a sheet out of its drawer. `page` is the element with its text: it starts where the sheet is, looks like it and grows. */
+  take(number, page) {
+    if (this.still) return;
+    const sheet = this.sheets[number];
+    this.copyPrint(sheet, page.querySelector("canvas"));
+    this.held = { sheet, number, page, share: 0, way: 1, rests: false };
+    this.carry(0);
+    this.wake();
+  }
+
+  /** The same movement backwards. Resolves when the sheet is in its drawer. */
+  async putBack() {
+    if (!this.held) return;
+    await new Promise((resolve) => {
+      Object.assign(this.held, { way: -1, rests: false, resolve });
+      this.wake();
+    });
+  }
+
+  /** Put the sheet back at once, for example because the page was closed. */
+  letGo() {
+    if (!this.held) return;
+    const { sheet, number, page, resolve } = this.held;
+    Object.assign(sheet, { out: 0, gone: false });
+    this.put(sheet, number);
+    this.held = null;
+    page.removeAttribute("style");
+    resolve?.();
+    this.wake();
+  }
+
+  /** The print of a sheet, as it looks in the drawer. */
+  copyPrint({ cell, yellow, titleEnd }, canvas) {
+    const { image } = this.atlas;
+    const context = canvas.getContext("2d");
+    context.globalCompositeOperation = "source-over";
+    context.fillStyle = "#fbf7ee";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = "#ffd43b";
+    if (yellow > 0.5) context.fillRect(canvas.width * 0.045, canvas.width * 0.045, canvas.width * 0.91, canvas.height * titleEnd - canvas.width * 0.045);
+    context.globalCompositeOperation = "multiply";
+    context.drawImage(image, cell[0] * image.width, cell[1] * image.height, cell[2] * image.width, cell[3] * image.height, 0, 0, canvas.width, canvas.height);
+  }
+
+  carry(passed) {
+    const { held } = this;
+    const { sheet, number, page, way } = held;
+    held.share = clamp(held.share + (passed * way) / (way > 0 ? 0.95 : 0.75));
+    sheet.out = 0.8 * settle(clamp(held.share / (1.6 * PULL)));
+    sheet.gone = held.share >= PULL;
+    this.put(sheet, number);
+    held.rests = held.share === (way > 0 ? 1 : 0);
+    if (held.rests && way < 0) this.letGo();
+    else if (held.rests) page.removeAttribute("style"); // it lies where the layout has it, and its letters are sharp
+    else if (sheet.gone) this.hold(held, swing((held.share - PULL) / (1 - PULL)));
+    else page.style.opacity = 0;
+  }
+
+  /** Draw the page where the sheet would be now: the way of a point in the scene to the screen, written as one CSS matrix. */
+  hold({ sheet, number, page }, share) {
+    const { offsetLeft: left, offsetTop: top, offsetWidth: width, offsetHeight: height } = page;
+    const view = this.canvas.getBoundingClientRect();
+    const { at, turned, scale } = this.between(sheet, sheet.out, { left, top, width }, view, share, { lift: 0, hold: SHEET[1] / 2 });
+    const matrix = new Matrix4().set(
+      view.width / 2, 0, 0, view.left + view.width / 2 - left,
+      0, -view.height / 2, 0, view.top + view.height / 2 - top,
+      0, 0, 1, 0,
+      0, 0, 0, 1,
+    );
+    matrix.multiply(this.camera.projectionMatrix).multiply(this.camera.matrixWorldInverse);
+    matrix.multiply(new Matrix4().compose(at, turned, new Vector3(scale, scale, scale)));
+    matrix.multiply(new Matrix4().set(1 / width, 0, 0, -0.5, 0, -1 / width, 0, SHEET[1], 0, 0, 1, 0, 0, 0, 0, 1));
+    matrix.multiplyScalar(1 / matrix.elements[15]);
+    for (const [place, value] of [[2, 0], [6, 0], [10, 1], [14, 0]]) matrix.elements[place] = value; // flat on the screen
+    const seen = Math.max(0.25, this.seen(number, ({ now, out }) => RISE * now + out));
+    const cut = Math.max(0, height - mix(seen, height / width, settle(share)) * width);
+    Object.assign(page.style, { opacity: 1, transform: `matrix3d(${matrix.elements.join()})`, transformOrigin: "0 0", willChange: "transform", clipPath: `inset(0 0 ${cut}px 0)` });
+    page.style.setProperty("--print", 1 - clamp((share - 0.3) / 0.2));
+  }
+
+  /**
+   * A moment on the way of a sheet from its drawer to a place on the screen: where it is, how it is turned and how large it is.
+   * It goes up by `lift` in between, and the point that moves on the curve is `hold` above its lower edge.
+   */
+  between(sheet, higher, { left, top, width }, view, share, { lift, hold } = { lift: 1.1, hold: 0 }) {
+    const depth = 3;
+    const unit = (VIEW / view.height) * ((EYE - depth) / EYE);
+    const wide = (width * unit) / SHEET[0];
+    const from = this.standing(sheet, higher).applyMatrix4(this.group.matrixWorld);
+    const to = new Vector3(
+      (left + width / 2 - view.left - view.width / 2) * unit,
+      (view.height / 2 - (top - view.top)) * unit - SHEET[1] * wide,
+      depth,
+    );
+    const turned = this.group.quaternion.clone().multiply(this.leaning(sheet));
+    from.add(new Vector3(0, hold * this.group.scale.x, 0).applyQuaternion(turned));
+    to.y += hold * wide;
+    const over = new Vector3().lerpVectors(from, to, 0.4).add(new Vector3(0, lift, 4.5));
+    const at = from.lerp(over, share).lerp(over.lerp(to, share), share);
+    const scale = mix(this.group.scale.x, wide, share);
+    turned.slerp(new Quaternion(), settle(share));
+    return { at: at.sub(new Vector3(0, hold * scale, 0).applyQuaternion(turned)), turned, scale };
   }
 
   // The question
@@ -670,13 +811,13 @@ export class CardIndex {
     return way < 0.5 ? Math.cbrt(way / 4) : 1 - Math.cbrt((1 - way) * 2) / 2;
   }
 
-  /** Move the copies of the best sheets from their drawers to the list. Returns those that have arrived. */
+  /**
+   * Move the copies of the best sheets from their drawers to the list. Each lands on its place and folds until it is as small
+   * as the entry, which then appears on top of it. Returns those that are ready for that.
+   */
   fly(passed) {
     const view = this.canvas.getBoundingClientRect();
-    const depth = 3;
-    const unit = (VIEW / view.height) * ((EYE - depth) / EYE);
-    const state = this.copies.geometry.attributes.aState;
-    const cells = this.copies.geometry.attributes.aCell;
+    const { aState: state, aCell: cells, aFold: folds } = this.copies.geometry.attributes;
     const matrix = new Matrix4();
     let number = 0;
     const arrived = [];
@@ -686,41 +827,29 @@ export class CardIndex {
       const time = flight.time - flight.wait;
       if (time <= 0) continue;
       const up = settle(clamp(time / 0.45));
-      const away = clamp((time - 0.3) / 0.95);
-      const share = swing(away);
-      const size = this.group.scale.x;
-      const lean = this.group.quaternion.clone().multiply(this.leaning(sheet));
-      const from = new Vector3(sheet.x, REST + RISE * sheet.now + up * 0.85, sheet.z + 0.01).applyMatrix4(this.group.matrixWorld);
+      const away = clamp((time - 0.3) / 0.9);
+      const fold = swing(clamp((time - 1.1) / 0.5));
       const goal = flight.landing();
-      const wide = (Math.min(goal.width, WIDEST) * unit) / SHEET[0];
-      const to = new Vector3(
-        (goal.left + goal.width / 2 - view.left - view.width / 2) * unit,
-        (view.height / 2 - (goal.top - view.top)) * unit - SHEET[1] * wide,
-        depth,
-      );
-      const over = new Vector3().lerpVectors(from, to, 0.4).add(new Vector3(0, 1.1, 4.5));
-      const first = new Vector3().lerpVectors(from, over, share);
-      const at = first.lerp(new Vector3().lerpVectors(over, to, share), share);
-      const turned = lean.slerp(new Quaternion(), settle(share));
+      const width = Math.min(goal.width, WIDEST);
+      const { at, turned, scale } = this.between(sheet, up * 0.85, { left: goal.left + (goal.width - width) / 2, top: goal.top, width }, view, swing(away));
       // Closer to the eye and smaller by the same share looks the same, but nothing stands in the way.
       const near = mix(1, 0.5, clamp(away * 5));
-      const scale = mix(size, wide, share) * near;
-      at.set(at.x * near, at.y * near, EYE + (at.z - EYE) * near);
-      matrix.compose(at, turned, new Vector3(scale, scale, scale));
+      at.set(at.x * near, at.y * near, EYE + (at.z + 0.01 - EYE) * near);
+      matrix.compose(at, turned, new Vector3(scale, scale, scale).multiplyScalar(near));
       this.copies.setMatrixAt(number, matrix);
-      state.setXYZW(number, 1.04, 1, sheet.titleEnd, 1 - clamp((away - 0.9) / 0.1));
+      state.setXYZW(number, 1.04, 1, sheet.titleEnd, 1);
       cells.setXYZW(number, ...sheet.cell);
+      folds.setXY(number, fold * Math.max(0, 1 - goal.height / (SHEET[1] * width)), fold * Math.max(0, width / CELL[0] / PRINT - 1));
       number++;
-      if (away > 0.86 && !flight.told) {
+      if (fold === 1 && !flight.told) {
         flight.told = true;
         arrived.push(flight);
       }
-      flight.over = away === 1;
+      flight.over = time > 1.85; // the entry has covered it by then
     }
     this.flights = this.flights.filter(({ over }) => !over);
-    this.copies.count = number;
-    this.copies.instanceMatrix.needsUpdate = state.needsUpdate = cells.needsUpdate = true;
-    if (!this.flights.length) this.copies.count = 0;
+    this.copies.count = this.flights.length ? number : 0;
+    this.copies.instanceMatrix.needsUpdate = state.needsUpdate = cells.needsUpdate = folds.needsUpdate = true;
     return arrived;
   }
 }

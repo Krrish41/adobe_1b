@@ -11,7 +11,7 @@
   <meta property="og:url" content="https://krrish41.github.io/adobe_1b/">
   <meta property="og:title" content="Section ranking">
   <meta property="og:description" content="Finds the sections in a set of PDFs that help a person with a task.">
-  <meta property="og:image" content="https://krrish41.github.io/adobe_1b/preview.jpg">
+  <meta property="og:image" content="https://krrish41.github.io/adobe_1b/preview.jpg?v=2">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="A card index with a sheet for each section. The best sheets rise into the light">
@@ -63,7 +63,7 @@
         </section>
 
         <div class="middle">
-          <div id="place" class="place"></div>
+          <div id="place" class="place" tabindex="0" role="application" aria-label="Card index. The arrow keys go from sheet to sheet, Enter opens one." aria-describedby="pointed"></div>
           <p id="pointed" class="pointed" role="status"></p>
         </div>
 
@@ -110,6 +110,22 @@
       </div>
     </section>
   </main>
+
+  <dialog id="sheet" class="sheet" aria-labelledby="sheet-title">
+    <article>
+      <div class="sheet-top">
+        <h2 id="sheet-title" tabindex="-1" autofocus></h2>
+        <button id="sheet-close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+      </div>
+      <p id="sheet-facts" class="sheet-facts"></p>
+      <div id="sheet-text" class="sheet-text" tabindex="0" role="region" aria-label="Text of the section"></div>
+      <div class="row">
+        <a id="sheet-link" target="_blank" rel="noopener"></a>
+        <button id="sheet-closest" type="button" class="link" hidden>Go to the closest passage</button>
+      </div>
+      <canvas class="print" width="512" height="412" aria-hidden="true"></canvas>
+    </article>
+  </dialog>
 
   <footer class="bar"><span>Section ranking</span><a href="https://github.com/Krrish41/adobe_1b">Code on GitHub</a></footer>
 </body>

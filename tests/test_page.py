@@ -209,6 +209,11 @@ def test_works_without_webgl(open_page):
     choose(page, {"wells.pdf": make_pdf("Village Wells", WELLS)})
     rank(page, "Mechanic", "Repair a pump")
     assert yellow_share(page) > 0.004
+    title, at = put_pointer_on_a_sheet(page)
+    page.mouse.click(*at)
+    assert page.inner_text("#sheet-title") == title
+    page.keyboard.press("Escape")
+    assert page.locator("#sheet").is_hidden()
 
 
 def test_question_typed_by_hand_gives_the_ranking_of_the_example(page):
@@ -352,13 +357,109 @@ def test_cards_open_one_at_a_time(page):
     assert passages.nth(2).is_hidden()
 
 
-def test_long_passage_opens(page):
-    passage = page.locator(".passage").first
-    short = passage.bounding_box()["height"]
-    page.locator("text=Read all").first.click()
-    assert passage.bounding_box()["height"] > short
-    page.locator(".whole:text-is('Less')").click()
-    assert passage.bounding_box()["height"] == short
+def put_pointer_on_a_sheet(page):
+    """Returns the title of the sheet under the pointer and the place on the screen."""
+    box = page.locator("#place").bounding_box()
+    for down, right in itertools.product(range(4, 10), range(48, 60, 2)):
+        at = box["x"] + box["width"] * right / 100, box["y"] + box["height"] * down / 10
+        page.mouse.move(*at)
+        if page.locator("#view[data-on-sheet]").count():
+            return page.inner_text("#pointed strong"), at
+    raise AssertionError("no sheet found")
+
+
+@pytest.mark.parametrize("motion", [False, True])
+def test_click_takes_a_sheet_out_and_escape_puts_it_back(open_page, motion):
+    page = open_page(motion=motion)
+    page.wait_for_selector(LANDED)
+    title, at = put_pointer_on_a_sheet(page)
+    page.mouse.click(*at)
+    page.wait_for_selector("#sheet[open]:not([style])")  # it has arrived
+    assert page.inner_text("#sheet-title") == title
+    assert "of 336, similarity 0." in page.inner_text("#sheet-facts")
+    assert len(page.inner_text("#sheet-text")) > 20
+    box = page.locator("#sheet").bounding_box()
+    assert abs(box["x"] + box["width"] / 2 - 640) < 1 and box["height"] <= 800
+    page.keyboard.press("Escape")
+    page.wait_for_selector("#sheet", state="hidden")
+
+    page.mouse.click(*at)
+    page.wait_for_selector("#sheet[open]:not([style])")
+    page.mouse.click(20, 400)  # beside the sheet
+    page.wait_for_selector("#sheet", state="hidden")
+
+
+def test_sheet_can_go_back_before_it_has_arrived(open_page):
+    page = open_page(motion=True)
+    page.wait_for_selector(LANDED)
+    _, at = put_pointer_on_a_sheet(page)
+    for wait in (30, 250, 500):
+        page.mouse.click(*at)
+        page.wait_for_timeout(wait)
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#sheet", state="hidden")
+    assert page.get_attribute("#sheet", "style") is None
+
+
+def test_open_sheet_marks_the_passage_of_the_list(page):
+    passage = page.locator("#sections .passage").first.text_content()
+    page.click("#sections li:first-child >> text=Open sheet")
+    assert page.inner_text("#sheet-title mark") == titles(page)[0]
+    closest = page.locator("#sheet .closest")
+    if closest.count():
+        assert closest.text_content() == f"Closest to your question: {passage}"
+    else:
+        assert page.locator("#sheet-text p").all_text_contents() == [passage]
+    assert page.get_attribute("#sheet-link", "href") == page.get_attribute("#sections .more a", "href")
+    page.click("#sheet-close")
+    assert page.locator("#sheet").is_hidden()
+    assert page.evaluate("document.activeElement.textContent") == "Open sheet"
+
+
+def test_keyboard_goes_from_sheet_to_sheet(page):
+    page.focus("#files")
+    page.keyboard.press("Tab")
+    assert page.evaluate("document.activeElement.id") == "place"
+    first = page.inner_text("#pointed strong")
+    assert first == titles(page)[0]
+    page.keyboard.press("ArrowUp")
+    behind = page.inner_text("#pointed strong")
+    page.keyboard.press("ArrowRight")
+    assert len({first, behind, page.inner_text("#pointed strong")}) == 3
+    page.focus("#files")
+    page.keyboard.press("Tab")
+    page.keyboard.press("ArrowUp")
+    page.keyboard.press("ArrowDown")
+    assert page.inner_text("#pointed strong") == first
+    page.keyboard.press("Enter")
+    assert page.inner_text("#sheet-title") == first
+    page.keyboard.press("Escape")
+    assert page.locator("#sheet").is_hidden()
+    assert page.evaluate("document.activeElement.id") == "place"
+
+
+def test_no_sheet_cuts_through_the_one_in_front(page):
+    """However high two neighbours stand, the one behind stays behind over its whole width."""
+    nearest = page.evaluate("""async () => {
+        const { CardIndex } = await import("./card-index.js");
+        const canvas = document.createElement("canvas");
+        const index = new CardIndex(canvas, canvas.getContext("webgl2"), document.getElementById("place"), true);
+        const { documents } = await (await fetch("guides/guides.json")).json();
+        index.fill(documents.map(({ name, title, sections }) => ({ name, title, sections: sections.map((one) => ({ title: one.title, text: "" })) })));
+        const depth = (number, now, x, y) => {
+            const { elements: m } = index.matrixOf({ ...index.sheets[number], now }, index.mesh.matrix.clone());
+            return m[14] - (m[8] * x + m[9] * (y - m[13])) / m[10];
+        };
+        const apart = [];
+        for (let number = 1; number < index.sheets.length; number++) {
+            if (index.sheets[number].drawer !== index.sheets[number - 1].drawer) continue;
+            for (const [front, behind] of [[0, 1], [1, 0]]) for (const x of [-0.5, 0.5]) for (const y of [0, 1.9]) {
+                apart.push(depth(number - 1, front, x, y) - depth(number, behind, x, y));
+            }
+        }
+        return Math.min(...apart);
+    }""")
+    assert nearest > 0.003
 
 
 @pytest.mark.parametrize("size", [(1024, 700), (1180, 760), (1280, 720), (1440, 900), (1920, 1080)])
@@ -385,7 +486,7 @@ def test_progress_is_seen_without_scrolling(open_page, size):
     assert end["y"] + end["height"] < size[1]
 
 
-@pytest.mark.parametrize("state", ["example", "miss", "own files"])
+@pytest.mark.parametrize("state", ["example", "miss", "own files", "open sheet"])
 def test_phone_shows_everything_without_scrolling_sideways(open_page, state):
     page = open_page(size=(360, 740))
     page.wait_for_selector(LANDED)
@@ -394,8 +495,12 @@ def test_phone_shows_everything_without_scrolling_sideways(open_page, state):
     if state == "own files":
         choose(page, {"a-very-long-name-without-any-space-of-a-report-about-village-wells-2026.pdf": make_pdf("Village Wells", WELLS)})
         rank(page, "Mechanic", "Repair a pump")
+    if state == "open sheet":
+        page.click("text=Open sheet")
+        box = page.locator("#sheet").bounding_box()
+        assert box["x"] >= 0 and box["x"] + box["width"] <= 360 and box["y"] >= 0 and box["y"] + box["height"] <= 740
     assert page.evaluate("document.documentElement.scrollWidth") == 360
-    low = page.evaluate("""[...document.querySelectorAll('button, label.plain, .bar a, .documents a, .more a, .proof a, input[type=text]')]
+    low = page.evaluate("""[...document.querySelectorAll('button, label.plain, .bar a, .documents a, .more a, .proof a, .sheet a, input[type=text]')]
         .filter(e => e.offsetHeight && (e.offsetHeight < 44 || e.offsetWidth < 44)).map(e => e.textContent)""")
     assert low == []
     smallest = page.evaluate("Math.min(...[...document.querySelectorAll('body *')].map(e => parseFloat(getComputedStyle(e).fontSize)))")

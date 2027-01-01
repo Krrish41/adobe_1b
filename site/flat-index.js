@@ -18,7 +18,17 @@ export class FlatIndex {
 
   point() {}
 
-  touch() {}
+  touch(index) {
+    if (index === this.touched) return;
+    this.touched = index;
+    this.draw();
+  }
+
+  take() {}
+
+  async putBack() {}
+
+  letGo() {}
 
   async ask(scores, best, { landed }) {
     const top = Math.max(...scores, 0.001);
@@ -37,6 +47,7 @@ export class FlatIndex {
     return this.rows.flatMap((many, row) => Array.from({ length: many }, (_, number) => ({
       index: index++,
       x: left + (number * wide) / many,
+      room: wide / many,
       width: Math.max(1, Math.min(14, (wide / many) * 0.75)),
       bottom: room.top - view.top + (row + 1) * tall,
       tall: tall * 0.85,
@@ -53,14 +64,14 @@ export class FlatIndex {
     context.scale(dense, dense);
     for (const { index, x, width, bottom, tall } of this.arrange()) {
       const { height, best } = this.bars[index] ?? { height: 0.02 };
-      context.fillStyle = best ? "#ffd43b" : "#8ea3bd";
+      context.fillStyle = index === this.touched ? "#fff" : best ? "#ffd43b" : "#8ea3bd";
       context.fillRect(x, bottom - tall * height, width, tall * height);
     }
   }
 
   at(x, y) {
     const view = this.canvas.getBoundingClientRect();
-    const bar = this.arrange().find((one) => x - view.left >= one.x - 1 && x - view.left <= one.x + one.width + 1
+    const bar = this.arrange().find((one) => x - view.left >= one.x && x - view.left < one.x + one.room
       && y - view.top <= one.bottom && y - view.top >= one.bottom - one.tall);
     return bar ? bar.index : null;
   }

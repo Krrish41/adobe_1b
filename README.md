@@ -2,7 +2,7 @@
 
 Finds the sections in a set of PDFs that help a person with a task. It runs without a network, on the processor alone.
 
-**[Ask a question in the browser](https://krrish41.github.io/adobe_1b/)**. Each section is a sheet in a card index and rises as high as it is similar to your question. The language model runs on your computer, nothing is uploaded.
+**[Ask a question in the browser](https://krrish41.github.io/adobe_1b/)**. Each section is a sheet in a card index and rises as high as it is similar to your question. Click one to read the section. The language model runs on your computer, nothing is uploaded.
 
 ![A card index with a sheet for each section of six NIST guides. The sheets that fit the question of a developer stand highest, and the five best are the list on the right](docs/page.jpg)
 

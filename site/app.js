@@ -23,6 +23,7 @@ const wide = matchMedia("(min-width: 1180px)");
 let index; // the card index on the first screen
 let filled = null; // the library whose sections stand in it
 let order = []; // all sections with their similarity, the best one first
+let pointed = null; // number of the sheet that the visitor points at
 let guides; // the NIST guides that scripts/build_site.py has read and encoded
 let examples = []; // the questions of the test, already encoded
 let example = 0;
@@ -256,12 +257,13 @@ function make(tag, text, className) {
   return made;
 }
 
-function linkTo(document, page) {
-  const link = make("a", `${document.name}, page ${page}`);
-  link.href = `${document.url}#page=${page}`;
-  link.target = "_blank";
-  link.rel = "noopener";
-  return link;
+/** Let a link lead to the page on which a section begins. */
+function link(anchor, { document, page }) {
+  anchor.textContent = `${document.name}, page ${page}`;
+  anchor.href = `${document.url}#page=${page}`;
+  anchor.target = "_blank";
+  anchor.rel = "noopener";
+  return anchor;
 }
 
 function showResult(question, library, ranking, notes = library.leftOut ?? []) {
@@ -283,15 +285,11 @@ function showResult(question, library, ranking, notes = library.leftOut ?? []) {
     button.lastChild.append(make("mark", section.title));
     button.addEventListener("click", () => openCard(button.getAttribute("aria-expanded") === "true" ? null : item));
     title.append(button);
-    const whole = make("button", "Read all", "whole");
+    const whole = make("button", "Open sheet", "link");
     const row = make("div", "", "row");
     whole.type = "button";
-    whole.addEventListener("click", () => {
-      const short = more.firstChild.classList.toggle("short");
-      whole.textContent = short ? "Read all" : "Less";
-      whole.setAttribute("aria-expanded", String(!short));
-    });
-    row.append(linkTo(section.document, section.page), whole);
+    whole.addEventListener("click", () => openSheet(section));
+    row.append(link(make("a"), section), whole);
     more.append(make("p", text, "passage short"), row);
     item.append(title, more);
     return item;
@@ -335,22 +333,86 @@ function openCard(item) {
     card.querySelector("button").setAttribute("aria-expanded", String(card === item));
     card.querySelector(".more").hidden = card !== item;
   }
-  const passage = item?.querySelector(".short");
-  if (passage) item.querySelector(".whole").hidden = passage.scrollHeight <= passage.clientHeight + 1;
+}
+
+/** The place of a section in the order, and how similar it is to the question. */
+function placeOf(section) {
+  const place = order.findIndex(({ passage }) => passage.section === section);
+  if (place < 0) return "Without text";
+  return `${ordinal(place + 1)} of ${filled.sections.length}, similarity ${order[place].similarity.toFixed(2)}`;
 }
 
 /** Say which section stands at a place in the card index. */
 function point(number) {
   index.touch(number);
+  pointed = number;
+  element("view").toggleAttribute("data-on-sheet", number !== null);
   if (number === null || !filled) {
-    element("pointed").textContent = "Each sheet is a section. The closer it comes to the question, the higher it stands.";
+    element("pointed").textContent = "Each sheet is a section. The closer it comes to your question, the higher it stands. Open one to read it.";
     return;
   }
   const section = filled.sections[number];
-  const place = order.findIndex(({ passage }) => passage.section === section);
-  const title = make("strong", section.title);
-  const similarity = place < 0 ? "" : `, similarity ${order[place].similarity.toFixed(2)}`;
-  element("pointed").replaceChildren(title, `${place < 0 ? "Without text" : `${ordinal(place + 1)} of ${filled.sections.length}`}${similarity}. ${section.document.name}, page ${section.page}`);
+  element("pointed").replaceChildren(make("strong", section.title), `${placeOf(section)}. ${section.document.name}, page ${section.page}`);
+}
+
+/** The sheet that an arrow key leads to: up and down within a drawer, left and right to the next drawer. */
+function beside(number, key) {
+  const { documents, sections } = filled;
+  const { document } = sections[number];
+  const first = (one) => sections.findIndex((section) => section.document === one);
+  if (key === "ArrowUp" || key === "ArrowDown") {
+    const next = number + (key === "ArrowUp" ? 1 : -1);
+    return sections[next]?.document === document ? next : number;
+  }
+  const other = documents[documents.indexOf(document) + (key === "ArrowRight" ? 1 : -1)];
+  return other ? first(other) + Math.min(number - first(document), other.sections.length - 1) : number;
+}
+
+/** Take the sheet of a section out of the index and show its whole text. */
+function openSheet(section) {
+  const sheet = element("sheet");
+  if (sheet.open || running) return;
+  const number = filled.sections.indexOf(section);
+  const closest = order.find(({ passage }) => passage.section === section)?.passage;
+  const passages = filled.passages.filter((passage) => passage.section === section);
+  const isBest = order.slice(0, TOP).some(({ passage }) => passage === closest);
+  element("sheet-title").replaceChildren(make(isBest ? "mark" : "span", section.title));
+  element("sheet-facts").textContent = `${placeOf(section)}. ${section.document.title ?? section.document.name}`;
+  element("sheet-text").replaceChildren(...passages.map((passage) => {
+    const text = make("p", "", passage === closest && passages.length > 1 ? "closest" : "");
+    if (text.className) text.append(make("strong", "Closest to your question: "));
+    text.append(passage.text);
+    return text;
+  }));
+  if (!passages.length) element("sheet-text").append(make("p", "Only a heading, the text stands in the sections below it."));
+  link(element("sheet-link"), section);
+  sheet.toggleAttribute("data-best", isBest);
+  sheet.showModal();
+  sheet.toggleAttribute("data-near", true);
+  element("sheet-text").scrollTop = 0;
+  const marked = element("sheet-text").querySelector(".closest");
+  element("sheet-closest").hidden = !marked || marked.offsetTop + 40 < element("sheet-text").clientHeight;
+  point(number);
+  index.take(number, sheet);
+}
+
+/** Let the sheet go back into its drawer the way it came. */
+async function closeSheet() {
+  const sheet = element("sheet");
+  if (!sheet.hasAttribute("data-near")) return; // on its way already
+  sheet.toggleAttribute("data-near", false);
+  await index.putBack();
+  sheet.close();
+  afterSheet();
+}
+
+/** The browser may close the sheet by itself. It reports that late, maybe when the next one is open already. */
+function afterSheet() {
+  const sheet = element("sheet");
+  if (sheet.open) return;
+  sheet.toggleAttribute("data-near", false);
+  index.letGo();
+  if (!element("place").matches(":focus-visible")) point(null);
 }
 
 /** The same form as collection.py writes. */
@@ -411,6 +473,11 @@ function showExample(number) {
   element("task").value = task;
   const notes = right.rank === 1 ? [] : [`The right section, "${right.title}", comes ${ordinal(right.rank)}.`];
   showResult({ persona, task }, guides, rank(vector, guides), notes);
+}
+
+/** The number of the sheet under the pointer, or null beside the sheets and over the words in front of them. */
+function sheetAt(event) {
+  return event.target.closest(".lead, .answer, .bar") ? null : index.at(event.clientX, event.clientY);
 }
 
 function goToIndex() {
@@ -525,9 +592,35 @@ element("cancel").addEventListener("click", () => {
 element("view").addEventListener("pointermove", (event) => {
   if (!index || !filled) return;
   index.point(event.clientX, event.clientY);
-  if (!running) point(event.target.closest(".lead, .answer, a") ? null : index.at(event.clientX, event.clientY));
+  if (!running) point(sheetAt(event));
 });
-element("view").addEventListener("pointerleave", () => { if (filled && !running) point(null); });
+element("view").addEventListener("pointerleave", () => { if (filled && !running && !element("sheet").open) point(null); });
+element("view").addEventListener("click", (event) => {
+  const number = index && filled ? sheetAt(event) : null;
+  if (number !== null) openSheet(filled.sections[number]);
+});
+element("place").addEventListener("focus", () => {
+  if (filled && !running && element("place").matches(":focus-visible")) point(pointed ?? filled.sections.indexOf(order[0].passage.section));
+});
+element("place").addEventListener("blur", () => { if (filled && !running && !element("sheet").open) point(null); });
+element("place").addEventListener("keydown", (event) => {
+  if (!filled || running || !/^(Arrow(Up|Down|Left|Right)|Enter| )$/.test(event.key)) return;
+  event.preventDefault();
+  const number = pointed ?? filled.sections.indexOf(order[0].passage.section);
+  if (event.key.startsWith("Arrow")) point(pointed === null ? number : beside(number, event.key));
+  else openSheet(filled.sections[number]);
+});
+
+element("sheet-close").addEventListener("click", closeSheet);
+element("sheet").addEventListener("click", (event) => { if (event.target === element("sheet")) closeSheet(); }); // beside the sheet
+element("sheet").addEventListener("cancel", (event) => {
+  event.preventDefault();
+  closeSheet();
+});
+element("sheet").addEventListener("close", afterSheet);
+element("sheet-closest").addEventListener("click", () => {
+  element("sheet-text").querySelector(".closest").scrollIntoView({ block: "center", behavior: still.matches ? "auto" : "smooth" });
+});
 
 let dragDepth = 0;
 const markDrop = (on) => document.body.toggleAttribute("data-over", on);
