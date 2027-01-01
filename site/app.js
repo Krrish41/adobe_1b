@@ -384,7 +384,7 @@ function openSheet(section) {
     text.append(passage.text);
     return text;
   }));
-  if (!passages.length) element("sheet-text").append(make("p", "Only a heading, the text stands in the sections below it."));
+  if (!passages.length) element("sheet-text").append(make("p", "This is only a heading. The text is in the sections below it."));
   link(element("sheet-link"), section);
   sheet.toggleAttribute("data-best", isBest);
   sheet.showModal();

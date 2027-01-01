@@ -161,7 +161,7 @@ def test_examples_show_the_ranking_of_the_command_line_without_the_model(page):
 def test_numbers_in_the_text_are_those_of_the_ranking(page):
     places = [example["right"]["rank"] for example in examples()]
     first, near = sum(place == 1 for place in places), sum(place <= 5 for place in places)
-    assert page.inner_text("#proof h2") == f"{first} of {len(places)} right at once"
+    assert page.inner_text("#proof h2") == f"{first} of {len(places)} in first place"
     assert f"{first} times first, {near} times among the first five" in page.inner_text("#proof")
     assert page.locator("#examples .first").count() == first
     assert page.locator("#examples .near").count() == near - first

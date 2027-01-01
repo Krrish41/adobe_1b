@@ -1,12 +1,12 @@
 # Section ranking
 
-Finds the sections in a set of PDFs that help a person with a task. It runs without a network, on the processor alone.
+Section ranking is a command line tool that finds the sections in a set of PDFs that help a person with a task. It runs without a network, on the processor alone.
 
-**[Ask a question in the browser](https://krrish41.github.io/adobe_1b/)**. Each section is a sheet in a card index and rises as high as it is similar to your question. Click one to read the section. The language model runs on your computer, nothing is uploaded.
+**[Ask a question in the browser](https://krrish41.github.io/adobe_1b/)**. Each section is a sheet in a card index, and the closer it comes to your question, the higher it rises. Click one to read the section. The language model runs on your computer, nothing is uploaded.
 
 ![A card index with a sheet for each section of six NIST guides. The sheets that fit the question of a developer stand highest, and the five best are the list on the right](docs/page.jpg)
 
-It is for everyone who has a pile of long PDFs and one question. It began as an entry for round 1B of the Adobe India Hackathon 2025 and was written anew in December 2026.
+It is for anyone who has a pile of long PDFs and one question. It began as an entry for round 1B of the Adobe India Hackathon 2025 and was rewritten in December 2026.
 
 ## Use it
 
@@ -45,7 +45,7 @@ The model is downloaded once, in a fixed version with a checksum, and is part of
 
 ## How well it works
 
-36 questions about the six NIST guides in `documents/`, which have 336 sections. They were written from the tables of contents before the first ranking, by the author of this repository. Measured on 2027-01-01 on a laptop with an Intel i7-12700H:
+The test has 36 questions about the six NIST guides in `documents/`, which have 336 sections. The questions were written from the tables of contents before the first ranking, by the author of this repository. Measured on 2027-01-01 on a laptop with an Intel i7-12700H:
 
 | Method | Right section first | In the top 3 | In the top 5 |
 | :--- | ---: | ---: | ---: |
