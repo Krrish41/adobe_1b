@@ -403,7 +403,7 @@ def test_sheet_can_go_back_before_it_has_arrived(open_page):
 
 def test_open_sheet_marks_the_passage_of_the_list(page):
     passage = page.locator("#sections .passage").first.text_content()
-    page.click("#sections li:first-child >> text=Open sheet")
+    page.click("#sections li:first-child >> text=Read all")
     assert page.inner_text("#sheet-title mark") == titles(page)[0]
     closest = page.locator("#sheet .closest")
     if closest.count():
@@ -413,7 +413,7 @@ def test_open_sheet_marks_the_passage_of_the_list(page):
     assert page.get_attribute("#sheet-link", "href") == page.get_attribute("#sections .more a", "href")
     page.click("#sheet-close")
     assert page.locator("#sheet").is_hidden()
-    assert page.evaluate("document.activeElement.textContent") == "Open sheet"
+    assert page.evaluate("document.activeElement.textContent") == "Read all"
 
 
 def test_keyboard_goes_from_sheet_to_sheet(page):
@@ -496,7 +496,7 @@ def test_phone_shows_everything_without_scrolling_sideways(open_page, state):
         choose(page, {"a-very-long-name-without-any-space-of-a-report-about-village-wells-2026.pdf": make_pdf("Village Wells", WELLS)})
         rank(page, "Mechanic", "Repair a pump")
     if state == "open sheet":
-        page.click("text=Open sheet")
+        page.click("text=Read all")
         box = page.locator("#sheet").bounding_box()
         assert box["x"] >= 0 and box["x"] + box["width"] <= 360 and box["y"] >= 0 and box["y"] + box["height"] <= 740
     assert page.evaluate("document.documentElement.scrollWidth") == 360

@@ -285,7 +285,7 @@ function showResult(question, library, ranking, notes = library.leftOut ?? []) {
     button.lastChild.append(make("mark", section.title));
     button.addEventListener("click", () => openCard(button.getAttribute("aria-expanded") === "true" ? null : item));
     title.append(button);
-    const whole = make("button", "Open sheet", "link");
+    const whole = make("button", "Read all", "link");
     const row = make("div", "", "row");
     whole.type = "button";
     whole.addEventListener("click", () => openSheet(section));
