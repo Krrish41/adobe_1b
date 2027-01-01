@@ -501,6 +501,8 @@ def test_parts_of_the_first_screen_do_not_touch(open_page, size):
     first, second, own = (page.locator(name).bounding_box() for name in ("#rank", "#next", "label[for=files]"))
     assert first["y"] == second["y"]
     assert len({(round(box["width"]), box["height"]) for box in (first, second, own)}) == 1
+    weights = page.eval_on_selector_all("#rank, #next, label[for=files]", "all => all.map(one => getComputedStyle(one).fontWeight)")
+    assert len(weights) == 3 and len(set(weights)) == 1
     assert page.evaluate("document.documentElement.scrollWidth") == size[0]
 
 

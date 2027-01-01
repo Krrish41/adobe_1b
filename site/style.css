@@ -82,7 +82,7 @@ button, .plain {
   transition: transform 0.35s var(--settle), background-color 0.2s, color 0.2s;
 }
 .main, .plain { min-height: 3rem; }
-.main { border-color: var(--paper); background: var(--paper); color: var(--ink); font-weight: 700; } /* dark letters on light paper look thinner than light ones on dark */
+.main { border-color: var(--paper); background: var(--paper); color: var(--ink); }
 .main:hover { background: #fff; transform: translateY(-2px); }
 .main:active, .plain:active { transform: translateY(1px) scale(0.985); transition-duration: 0.06s; }
 .plain { background: rgb(13 26 44 / 0.6); }
