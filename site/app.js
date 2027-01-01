@@ -446,6 +446,24 @@ function showWhere() {
   element("next").hidden = Boolean(own);
 }
 
+const MISSING = { persona: "Write who you are, a few words are enough.", task: "Write what you want to do." };
+
+const isFilled = (field) => element(field).value.trim() !== "";
+
+function showMissing(field, isMissing) {
+  element(`${field}-problem`).textContent = isMissing ? MISSING[field] : "";
+  if (isMissing) element(field).setAttribute("aria-invalid", "true");
+  else element(field).removeAttribute("aria-invalid");
+}
+
+/** Names every empty field under it, goes to the first one and says whether the question is complete. */
+function isComplete() {
+  const missing = Object.keys(MISSING).filter((field) => !isFilled(field));
+  for (const field of Object.keys(MISSING)) showMissing(field, missing.includes(field));
+  if (missing.length) element(missing[0]).focus();
+  return !missing.length;
+}
+
 function chooseFiles(files) {
   if (!files.length || !index) return;
   for (const document of own?.library?.documents ?? []) URL.revokeObjectURL(document.url);
@@ -471,6 +489,7 @@ function showExample(number) {
   const { persona, task, right, vector } = examples[number];
   element("persona").value = persona;
   element("task").value = task;
+  for (const field of Object.keys(MISSING)) showMissing(field, false);
   const notes = right.rank === 1 ? [] : [`The right section, "${right.title}", comes ${ordinal(right.rank)}.`];
   showResult({ persona, task }, guides, rank(vector, guides), notes);
 }
@@ -563,6 +582,7 @@ async function start() {
 
 element("question").addEventListener("submit", (event) => {
   event.preventDefault();
+  if (!isComplete()) return;
   if (!index) return; // the guides are not there yet
   if (!wide.matches) goToIndex();
   answerQuestion(element("persona").value.trim(), element("task").value.trim()).then(showWhere);
@@ -572,7 +592,9 @@ element("task").addEventListener("keydown", (event) => {
   event.preventDefault();
   element("question").requestSubmit();
 });
-element("question").addEventListener("input", () => { // whoever writes a question will need the model
+element("question").addEventListener("input", (event) => {
+  if (isFilled(event.target.id)) showMissing(event.target.id, false);
+  // Whoever writes a question will need the model.
   loadingModel ??= fetchModel();
   loadingModel.catch(() => { loadingModel = null; });
 });

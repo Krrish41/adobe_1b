@@ -82,7 +82,7 @@ const SHEET_COLOR = `
     float strip = uPower * 1.15 / (1.0 + 2.2 * apart * apart);
     float deep = uFloor < -50.0 ? 1.0 : mix(0.4, 1.0, smoothstep(${(WALL - 0.05).toFixed(2)}, ${(WALL + 0.7).toFixed(2)}, vHigh));
     vec3 light = vState.x * deep * vec3(0.95, 0.97, 1.0) + strip * vec3(1.0, 0.92, 0.76);
-    gl_FragColor = vec4(min(paper * min(light, vec3(1.08, 1.05, 0.98)), vec3(1.0)), vState.w);
+    gl_FragColor = vec4(min(paper * min(light, vec3(1.02, 0.985, 0.98)), vec3(1.0)), vState.w); // in full light, the color of the list
   }`;
 
 const WOOD_SHAPE = `
@@ -211,7 +211,7 @@ export class CardIndex {
     this.group.add(this.floor, this.drawers, this.halo);
     this.resize();
     new ResizeObserver(() => this.resize()).observe(canvas);
-    new ResizeObserver(() => this.wake()).observe(place);
+    new ResizeObserver(() => { this.room = null; this.wake(); }).observe(place);
     document.addEventListener("visibilitychange", () => this.wake());
     new IntersectionObserver(([entry]) => {
       this.visible = entry.isIntersecting;
@@ -262,6 +262,7 @@ export class CardIndex {
     const rows = Math.ceil(documents.length / columns);
     const deep = Math.min(3.1, 6.6 / rows - 0.34);
     this.size = [columns * (SHEET[0] + ASIDE) + 0.12, rows * (deep + 0.34)];
+    this.room = null;
     this.sheets = documents.flatMap(({ sections }, index) => {
       const x = ((index % columns) - (columns - 1) / 2) * (SHEET[0] + ASIDE);
       const front = this.size[1] / 2 - 0.12 - Math.floor(index / columns) * (deep + 0.34);
@@ -453,11 +454,7 @@ export class CardIndex {
   tick(now) {
     this.frame = null;
     if (!this.visible && !this.carrying) return;
-    if (now - this.last < 7) { // 120 pictures in a second are enough, also on faster screens
-      this.frame = requestAnimationFrame((next) => this.tick(next));
-      return;
-    }
-    const passed = Math.min(0.1, Math.max(0.001, (now - this.last) / 1000));
+    const passed = Math.min(0.1, Math.max(0, now - this.last) / 1000);
     this.last = now;
     this.slowDown(passed);
     this.sharpness(this.detail);
@@ -497,6 +494,7 @@ export class CardIndex {
     this.sharpness(this.detail);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    this.room = null;
     this.wake();
   }
 
@@ -536,10 +534,13 @@ export class CardIndex {
     return Math.abs(wanted.x - this.tilt.x) + Math.abs(wanted.y - this.tilt.y) > 0.002;
   }
 
-  /** Find the size and the position in which the index just fills its room. */
+  /** Find the size and the position in which the index just fills its room. The layout is read four times a second and not for each picture. */
   fit() {
+    const now = performance.now();
+    if (this.room && now - this.room.at < 250) return;
     const view = this.canvas.getBoundingClientRect();
     const room = this.place.getBoundingClientRect();
+    this.room = { at: now };
     const key = [view.width, view.height, room.left - view.left, room.top - view.top, room.width, room.height, ...this.size].join();
     if (key === this.fitted) return;
     this.fitted = key;
@@ -731,8 +732,8 @@ export class CardIndex {
     this.aim(() => 0, new Set());
     this.tween(0.7, (share) => this.sheets.forEach((sheet, index) => this.move(sheet, index, swing(share))));
     for (let there = false; run === this.run; there = !there) {
-      await this.tween(1.5, (share) => {
-        this.lamp.power = Math.min(1, this.lamp.power + 0.05);
+      await this.tween(1.5, (share, passed) => {
+        this.lamp.power = Math.min(1, this.lamp.power + 3 * passed);
         this.lamp.z = this.size[1] * 0.6 * (there ? -Math.cos(Math.PI * share) : Math.cos(Math.PI * share));
       });
     }

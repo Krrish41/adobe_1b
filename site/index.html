@@ -40,11 +40,13 @@
         <h1><span>The best</span> <span>sections</span> <span>rise</span></h1>
 
         <section class="lead" aria-label="Your question">
-          <form id="question">
+          <form id="question" novalidate>
             <label for="persona">Who you are</label>
-            <input id="persona" type="text" autocomplete="off" maxlength="200" required>
+            <input id="persona" type="text" autocomplete="off" maxlength="200" required aria-describedby="persona-problem">
+            <p id="persona-problem" class="problem"></p>
             <label for="task">What you want to do</label>
-            <textarea id="task" rows="2" maxlength="600" required></textarea>
+            <textarea id="task" rows="2" maxlength="600" required aria-describedby="task-problem"></textarea>
+            <p id="task-problem" class="problem"></p>
             <p id="problem" class="problem" role="alert" hidden></p>
             <div class="row">
               <button id="rank" class="main">Rank sections</button>

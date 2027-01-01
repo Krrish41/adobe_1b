@@ -38,6 +38,14 @@ WITHOUT_WEBGL = """
     const real = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return kind.startsWith("webgl") ? null : real.call(this, kind, ...rest); };
 """
+# The page writes down how many entries of the list still wait for their sheet. A look from outside could come too late.
+COUNT_THE_WAITING = """
+    window.waiting = [];
+    new MutationObserver(() => {
+        const count = document.querySelectorAll("#sections .waiting").length;
+        if (window.waiting.at(-1) !== count) window.waiting.push(count);
+    }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+"""
 FROM_THE_BROWSER = ("GPU stall due to ReadPixels", "glBlitFramebuffer: Blit feedback loop")  # about its own copies, the page draws straight to the canvas
 
 
@@ -168,13 +176,12 @@ def test_numbers_in_the_text_are_those_of_the_ranking(page):
 
 
 def test_best_sheets_fly_into_the_list_one_after_the_other(open_page):
-    page = open_page(motion=True)
-    page.wait_for_selector("#sections:has(.waiting):has(li:not(.waiting))")
+    page = open_page(motion=True, script=COUNT_THE_WAITING)
     page.wait_for_selector(LANDED)
-    assert page.locator("#sections .waiting").count() == 0
+    assert page.evaluate("waiting.join('')").endswith("543210")
     page.click("#next")
-    page.wait_for_selector("#sections .waiting", state="attached")
     page.wait_for_selector(LANDED)
+    assert page.evaluate("waiting.join('')").endswith("543210543210")
 
 
 def test_next_example_can_come_before_the_sheets_have_landed(open_page):
@@ -230,6 +237,27 @@ def test_question_typed_by_hand_gives_the_ranking_of_the_example(page):
     assert titles(page)[:3] == expected[:3]
     # The 8-bit model gives slightly other numbers in WebAssembly, which can change the last places.
     assert len(set(titles(page)) & set(expected)) >= 4
+
+
+def test_empty_fields_are_named_under_them_until_they_are_filled(page):
+    page.fill("#persona", "")
+    page.fill("#task", "  ")
+    page.click("#rank")
+    assert page.inner_text("#persona-problem") == "Write who you are, a few words are enough."
+    assert page.inner_text("#task-problem") == "Write what you want to do."
+    assert page.get_attribute("#persona", "aria-invalid") == page.get_attribute("#task", "aria-invalid") == "true"
+    assert page.evaluate("document.activeElement.id") == "persona"
+    assert page.is_hidden("#working")
+
+    page.keyboard.type("Nurse")
+    assert page.is_hidden("#persona-problem")
+    assert page.get_attribute("#persona", "aria-invalid") is None
+    page.keyboard.press("Enter")
+    assert page.evaluate("document.activeElement.id") == "task"
+    assert page.is_visible("#task-problem")
+
+    page.click("#next")
+    assert page.is_hidden("#task-problem")
 
 
 def test_own_pdfs_are_ranked_and_copied(page):
@@ -398,7 +426,7 @@ def test_sheet_can_go_back_before_it_has_arrived(open_page):
         page.wait_for_timeout(wait)
         page.keyboard.press("Escape")
         page.wait_for_selector("#sheet", state="hidden")
-    assert page.get_attribute("#sheet", "style") is None
+    assert not page.get_attribute("#sheet", "style")  # Chromium may leave an empty one
 
 
 def test_open_sheet_marks_the_passage_of_the_list(page):
@@ -470,7 +498,9 @@ def test_parts_of_the_first_screen_do_not_touch(open_page, size):
     assert headline["y"] + headline["height"] < question["y"]
     ends = page.eval_on_selector_all("h1 span", "spans => spans.map(span => { const text = document.createRange(); text.selectNodeContents(span); return text.getBoundingClientRect().right; })")
     assert max(ends) < place["x"] + 1
-    assert page.locator("#next").bounding_box()["y"] < page.locator("#rank").bounding_box()["y"] + 10  # in one row
+    first, second, own = (page.locator(name).bounding_box() for name in ("#rank", "#next", "label[for=files]"))
+    assert first["y"] == second["y"]
+    assert len({(round(box["width"]), box["height"]) for box in (first, second, own)}) == 1
     assert page.evaluate("document.documentElement.scrollWidth") == size[0]
 
 
