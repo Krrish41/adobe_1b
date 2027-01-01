@@ -249,7 +249,7 @@ mark { padding: 0.05em 0.2em; margin-left: -0.2em; background: var(--best); colo
 .about p + p { margin-top: 1rem; }
 .about div { max-width: 38rem; }
 .documents a { display: flex; align-items: center; min-height: 2.75rem; }
-footer.bar { background: var(--paper); color: var(--ink-quiet); border-top: 1px solid #d8d0bf; }
+footer.bar { background: var(--paper); color: var(--ink-quiet); }
 footer.bar a:hover { color: var(--ink); }
 
 body[data-over]::after {
